@@ -571,6 +571,8 @@ $('#export-open').addEventListener('click', () => {
   const now = new Date(), m = new Date(now.getFullYear(), now.getMonth() - (now.getDate() <= 7 ? 1 : 0), 1);
   ef.month.value = `${m.getFullYear()}-${pad(m.getMonth() + 1)}`;
   fillWeekOptions();
+  saveName();                                   // evtl. noch nicht gespeicherte Eingabe übernehmen
+  ef.employee.value = data.name;
   setExportMode(exportMode);
   el.exportDialog.showModal();
 });
@@ -578,6 +580,12 @@ $('#export-open').addEventListener('click', () => {
 ef.addEventListener('submit', ev => {
   const range = exportRange();
   if (!range || range.error) { ev.preventDefault(); updateExportInfo(); return; }
+  const name = sanitize({ name: ef.employee.value }).name;
+  if (!name) { ev.preventDefault(); ef.employee.focus(); return; }
+  if (name !== data.name) {                     // Name aus dem Export ins Profil übernehmen
+    data.name = el.userName.value = name;
+    save();
+  }
   exportXlsx(range);
 });
 
@@ -603,17 +611,25 @@ function exportXlsx({ start, end, label, file }) {
     const wk = weekLabel(d), w = weeks.get(wk) || { min: 0, days: 0 };
     weeks.set(wk, { min: w.min + min, days: w.days + 1 });
   }
-  zeiten.push([], [{ v: 'Gesamt', s: XS.bold }, '', '', '', '', { f: `SUM(F2:F${zeiten.length})`, s: XS.hoursBold }]);
+  // Kopf auf beiden Blättern: Zeitraum und Name der mitarbeitenden Person
+  const intro = [
+    [{ v: `Arbeitszeit ${label}`, s: XS.bold }],
+    [{ v: 'Name Mitarbeitende Person', s: XS.bold }, data.name],
+    [],
+  ];
+  // Excel-Zeilen der Datenzeilen (1-basiert): nach Kopf und Spaltenüberschrift
+  const firstRow = intro.length + 2;
+  const sumRange = (col, rows) => `SUM(${col}${firstRow}:${col}${intro.length + rows.length})`;
 
-  const intro = [[{ v: `Arbeitszeit ${label}`, s: XS.bold }], ...(data.name ? [[`Name: ${data.name}`]] : []), []];
-  const first = intro.length + 2, last = intro.length + tage.length;   // Excel-Zeilen der Tageswerte
+  const zeitenSheet = [...intro, ...zeiten, [],
+    [{ v: 'Gesamt', s: XS.bold }, '', '', '', '', { f: sumRange('F', zeiten), s: XS.hoursBold }]];
   const uebersicht = [...intro, ...tage, [],
     ...[...weeks].map(([wk, w]) => [`Summe ${wk}${w.days < 7 ? ' (anteilig)' : ''}`, '', '', { v: hoursOf(w.min), s: XS.hours }]),
-    [{ v: 'Gesamt', s: XS.bold }, '', '', { f: `SUM(D${first}:D${last})`, s: XS.hoursBold }]];
+    [{ v: 'Gesamt', s: XS.bold }, '', '', { f: sumRange('D', tage), s: XS.hoursBold }]];
 
   const blob = buildXlsx([
-    { name: 'Übersicht', rows: uebersicht, widths: [22, 6, 6, 10] },
-    { name: 'Zeiten', rows: zeiten, widths: [12, 6, 6, 8, 8, 10] },
+    { name: 'Übersicht', rows: uebersicht, widths: [26, 6, 6, 10] },
+    { name: 'Zeiten', rows: zeitenSheet, widths: [26, 6, 6, 8, 8, 10] },
   ]);
   shareOrDownload(new File([blob], `Arbeitszeit-${file}.xlsx`, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
 }
