@@ -17,7 +17,7 @@ Gespeichert wird nur lokal auf dem Gerät (`localStorage`). Tipp fürs iPhone: d
 
 ## Privatsphäre
 
-Die Seite verbietet Suchmaschinen das Indexieren (`robots.txt`, `noindex`) und gibt keinen Referrer weiter. Wer die Adresse kennt, kann die Seite trotzdem öffnen. Er sieht dann aber nur eine leere App, weil die Daten ausschließlich auf deinem Gerät liegen.
+Die Seite verbietet Suchmaschinen das Indexieren (`noindex`) und gibt keinen Referrer weiter. Wer die Adresse kennt, kann die Seite trotzdem öffnen. Er sieht dann aber nur eine leere App, weil die Daten ausschließlich auf deinem Gerät liegen.
 
 ## Lokal starten
 

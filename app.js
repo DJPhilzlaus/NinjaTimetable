@@ -11,23 +11,25 @@
 const STORAGE_KEY = 'ninjatimetable.v2';
 const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const MINUTE = 60_000;
-const MAX_OPEN_MIN = 24 * 60;            // länger offene Blöcke gelten als vergessen
+const STALE_OPEN_MIN = 12 * 60;         // länger offene Blöcke gelten als „vergessen auszustempeln“
 const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const isStandalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 
 /* ================= DOM ================= */
 
 const el = {
-  dayTitle: $('#day-title'), dayToday: $('#day-today'), dayTotal: $('#day-total'),
+  dayTitle: $('#day-title'), dayPick: $('#day-pick'), dayToday: $('#day-today'), dayTotal: $('#day-total'),
   dayBlocks: $('#day-blocks'), addForm: $('#add-form'), clockBtn: $('#clock-btn'),
   weekTitle: $('#week-title'), weekRange: $('#week-range'), weekDays: $('#week-days'), weekTotal: $('#week-total'),
   greeting: $('#dash-greeting'), dashWeek: $('#dash-week'), dashWeekSub: $('#dash-week-sub'),
   daysSummary: $('#days-summary'), daysChart: $('#days-chart'), topDays: $('#top-days'),
   hoursSummary: $('#hours-summary'), hoursChart: $('#hours-chart'),
   userName: $('#user-name'), tooltip: $('#tooltip'),
+  blockDialog: $('#block-dialog'), blockForm: $('#block-form'),
   exportDialog: $('#export-dialog'), exportForm: $('#export-form'), exportInfo: $('#export-info'),
 };
 
@@ -115,12 +117,13 @@ function addBlock(key, block) {
 }
 
 // Start/Ende eines Blocks als echte Zeitpunkte (Sommerzeit wird so korrekt gerechnet)
+// Offene Blöcke zählen live mit – außer sie laufen verdächtig lange (vergessen auszustempeln).
+const openMinutes = (key, b) => (Date.now() - dateOf(key, b.from)) / MINUTE;
+const isStale = (key, b) => b.to === null && openMinutes(key, b) >= STALE_OPEN_MIN;
+
 function blockRange(key, b) {
   const start = dateOf(key, b.from);
-  if (b.to === null) {
-    const now = new Date();
-    return now > start ? [start, new Date(Math.min(now, start.getTime() + MAX_OPEN_MIN * MINUTE))] : null;
-  }
+  if (b.to === null) return openMinutes(key, b) > 0 && !isStale(key, b) ? [start, new Date()] : null;
   const end = dateOf(key, b.to, b.to <= b.from ? 1 : 0);
   return [start, end];
 }
@@ -135,12 +138,13 @@ function findOpen() {
   return null;
 }
 
-// Überschneidet [start, end] einen vorhandenen Block (auch vom Vortag über Mitternacht)?
-function overlaps(key, start, end) {
+// Überschneidet [start, end] einen anderen Block (auch vom Vortag über Mitternacht)?
+function overlaps(key, start, end, ignore = null) {
   const d = dateOf(key);
   return [-1, 0, 1].some(off => {
     const k = keyOf(addDays(d, off));
     return (data.days[k] || []).some(b => {
+      if (b === ignore) return false;
       const r = blockRange(k, b);
       return r && r[0] < end && start < r[1];
     });
@@ -166,7 +170,7 @@ function show(next) {
 }
 
 $$('.tabbar button').forEach(b => b.addEventListener('click', () => {
-  if (b.dataset.view === 'day' && view === 'day') currentDay = todayKey(); // erneut tippen → heute
+  if (b.dataset.view === 'day') currentDay = todayKey();      // „Heute“ heißt immer heute
   show(b.dataset.view);
 }));
 
@@ -177,49 +181,64 @@ $$('[data-day-step]').forEach(b => b.addEventListener('click', () => {
   renderDay();
 }));
 el.dayToday.addEventListener('click', () => { currentDay = todayKey(); renderDay(); });
+el.dayPick.addEventListener('change', () => {
+  if (DATE_KEY.test(el.dayPick.value)) { currentDay = el.dayPick.value; renderDay(); }
+});
+
+const dayShort = key => WEEKDAYS[weekdayIndex(dateOf(key))];
 
 function renderDay() {
   const key = currentDay, isToday = key === todayKey(), d = dateOf(key);
   el.dayTitle.textContent = isToday ? `Heute, ${dateFmt.today.format(d)}` : dateFmt.long.format(d);
+  el.dayPick.value = key;
   el.dayToday.hidden = isToday;
   el.dayTotal.textContent = fmt(dayMin(key));
 
   const blocks = data.days[key] || [];
   el.dayBlocks.innerHTML = blocks.length
     ? blocks.map((b, i) => `
-      <div class="block${b.to === null ? ' open' : ''}">
+      <button class="block${b.to === null ? ' open' : ''}" data-index="${i}" aria-label="Zeit ${esc(b.from)} bearbeiten">
         <span class="range">${esc(b.from)} – ${b.to === null ? 'läuft' : esc(b.to)}${b.to !== null && b.to <= b.from ? '<small>+1 Tag</small>' : ''}</span>
-        <span class="dur">${fmt(blockMin(key, b))}</span>
-        <button class="del" data-index="${i}" aria-label="Zeit ${esc(b.from)} löschen">✕</button>
-      </div>`).join('')
+        <span class="dur">${isStale(key, b) ? 'vergessen?' : fmt(blockMin(key, b))}</span>
+        <span class="chev" aria-hidden="true">›</span>
+      </button>`).join('')
     : '<p class="empty">Noch keine Zeiten erfasst.</p>';
+
+  // Formular vorbelegen: Von = Ende des letzten Blocks, Bis = jetzt (nur heute)
+  const { from, to } = el.addForm;
+  if (!from.value && !to.value) {
+    const last = blocks.at(-1);
+    from.value = last?.to ?? '';
+    to.value = isToday && last?.to && last.to < nowHHMM() ? nowHHMM() : '';
+  }
 
   const open = findOpen();
   el.clockBtn.hidden = !isToday && !open;
   el.clockBtn.textContent = open
-    ? `Ausstempeln (seit ${open.key === todayKey() ? '' : `${WEEKDAYS[weekdayIndex(dateOf(open.key))]} `}${open.block.from})`
+    ? `Ausstempeln (seit ${open.key === todayKey() ? '' : `${dayShort(open.key)} `}${open.block.from})`
     : 'Jetzt einstempeln';
 }
 
 el.dayBlocks.addEventListener('click', ev => {
-  const btn = ev.target.closest('.del');
-  if (!btn) return;
-  const list = data.days[currentDay];
-  const b = list[Number(btn.dataset.index)];
-  if (!confirm(`${b.from} – ${b.to ?? 'läuft'} löschen?`)) return;
-  list.splice(Number(btn.dataset.index), 1);
-  save();
-  render();
+  const btn = ev.target.closest('.block');
+  if (btn) openBlockDialog(currentDay, data.days[currentDay][Number(btn.dataset.index)]);
 });
+
+// Gemeinsame Prüfung für Neu und Bearbeiten. Liefert false, wenn der Nutzer abbricht.
+function confirmBlock(key, block, ignore = null) {
+  if (block.to !== null && block.to < block.from && !confirm(`Endet ${block.to} am Folgetag (über Mitternacht)?`)) return false;
+  const range = blockRange(key, block);
+  return !range || !overlaps(key, range[0], range[1], ignore)
+    || confirm('Diese Zeit überschneidet sich mit einem anderen Eintrag. Trotzdem speichern?');
+}
 
 el.addForm.addEventListener('submit', ev => {
   ev.preventDefault();
   const { from, to } = el.addForm;
-  if (!HHMM.test(from.value) || !HHMM.test(to.value) || from.value === to.value) return;
+  if (!HHMM.test(from.value) || !HHMM.test(to.value)) return alert('Bitte Von und Bis angeben.');
+  if (from.value === to.value) return alert('Von und Bis sind gleich.');
   const block = { from: from.value, to: to.value };
-  if (block.to < block.from && !confirm(`Endet ${block.to} am Folgetag (über Mitternacht)?`)) return;
-  const [start, end] = blockRange(currentDay, block);
-  if (overlaps(currentDay, start, end) && !confirm('Diese Zeit überschneidet sich mit einem vorhandenen Eintrag. Trotzdem speichern?')) return;
+  if (!confirmBlock(currentDay, block)) return;
   addBlock(currentDay, block);
   save();
   el.addForm.reset();
@@ -230,21 +249,61 @@ el.clockBtn.addEventListener('click', () => {
   const open = findOpen();
   if (!open) {
     addBlock(todayKey(), { from: nowHHMM(), to: null });
-  } else {
-    const minutes = (Date.now() - dateOf(open.key, open.block.from)) / MINUTE;
+  } else if (isStale(open.key, open.block)) {
+    // Vergessen auszustempeln: nachfragen statt still 20 Stunden zu buchen
+    return openBlockDialog(open.key, open.block, `Seit ${dayShort(open.key)} ${open.block.from} eingestempelt – wann hast du aufgehört?`);
+  } else if (openMinutes(open.key, open.block) < 1) {
     const list = data.days[open.key];
-    if (minutes >= MAX_OPEN_MIN) {
-      if (!confirm(`Der Block seit ${open.block.from} läuft über 24 Stunden – vermutlich vergessen. Löschen? Danach kannst du die Zeit von Hand eintragen.`)) return;
-      list.splice(list.indexOf(open.block), 1);
-    } else if (minutes < 1) {
-      list.splice(list.indexOf(open.block), 1);           // unter einer Minute: verwerfen
-    } else {
-      open.block.to = nowHHMM();
-    }
+    list.splice(list.indexOf(open.block), 1);           // unter einer Minute: verwerfen
+  } else {
+    open.block.to = nowHHMM();
   }
   save();
   render();
 });
+
+/* ================= Block bearbeiten ================= */
+
+let editing = null; // { key, block }
+const bf = el.blockForm;
+
+function openBlockDialog(key, block, hint = '') {
+  editing = { key, block };
+  $('#block-title').textContent = `${dayShort(key)}, ${dateFmt.date.format(dateOf(key))}`;
+  const stale = isStale(key, block);
+  $('#block-hint').textContent = hint || (stale ? 'Läuft verdächtig lange – bitte das Ende eintragen.' : block.to === null ? 'Läuft gerade – „Bis“ leer lassen, damit die Zeit weiterläuft.' : '');
+  bf.from.value = block.from;
+  bf.to.value = block.to ?? '';
+  bf.to.required = block.to !== null || stale;
+  el.blockDialog.showModal();
+}
+
+bf.addEventListener('submit', ev => {
+  const { key, block } = editing;
+  const next = { from: bf.from.value, to: bf.to.value || null };
+  if (!HHMM.test(next.from) || (next.to !== null && !HHMM.test(next.to)) || next.from === next.to) {
+    ev.preventDefault();
+    return alert('Bitte gültige Zeiten angeben.');
+  }
+  if (next.to === null && block.to !== null) next.to = block.to;     // abgeschlossene Blöcke bleiben abgeschlossen
+  if (next.to === null && isStale(key, block)) { ev.preventDefault(); return alert('Bitte angeben, wann du aufgehört hast.'); }
+  if (!confirmBlock(key, next, block)) return ev.preventDefault();
+  Object.assign(block, next);
+  sortBlocks(data.days[key]);
+  save();
+  render();
+});
+
+$('#block-delete').addEventListener('click', () => {
+  const { key, block } = editing;
+  if (!confirm(`${block.from} – ${block.to ?? 'läuft'} löschen?`)) return;
+  const list = data.days[key];
+  list.splice(list.indexOf(block), 1);
+  el.blockDialog.close();
+  save();
+  render();
+});
+$('#block-cancel').addEventListener('click', () => el.blockDialog.close());
 
 /* ================= Woche ================= */
 
@@ -304,7 +363,7 @@ function renderDash() {
 
 // Peak-Tage: diese Woche = Stunden je Tag; gesamt = Ø je Wochentag + die fünf stärksten Tage
 function renderPeakDays(weekKeysNow, weekMins, minsByDay) {
-  let values, summary;
+  let values, summary, counts = [];
   if (scope === 'week') {
     values = weekMins;
     const i = values.indexOf(Math.max(...values));
@@ -314,6 +373,7 @@ function renderPeakDays(weekKeysNow, weekMins, minsByDay) {
     const total = Array(7).fill(0), count = Array(7).fill(0);
     for (const [k, m] of minsByDay) { const wd = weekdayIndex(dateOf(k)); total[wd] += m; count[wd]++; }
     values = total.map((t, i) => (count[i] ? t / count[i] : 0));
+    counts = count;
     summary = minsByDay.size ? `Ø je Wochentag · ${plural(minsByDay.size, 'Arbeitstag', 'Arbeitstage')} erfasst` : 'Noch keine Daten.';
     const best = [...minsByDay].sort((a, b) => b[1] - a[1]).slice(0, 5);
     el.topDays.innerHTML = best.map(([k, m]) => `<li><span>${dateFmt.full.format(dateOf(k))}</span><b>${fmt(m)}</b></li>`).join('');
@@ -322,7 +382,7 @@ function renderPeakDays(weekKeysNow, weekMins, minsByDay) {
   el.daysSummary.textContent = summary;
   renderBars(el.daysChart, values, {
     label: i => WEEKDAYS[i],
-    tip: i => (scope === 'week' ? `${dateFmt.full.format(dateOf(weekKeysNow[i]))} · ${fmt(values[i])}` : `${WEEKDAYS[i]} · Ø ${fmt(values[i])}`),
+    tip: i => (scope === 'week' ? `${dateFmt.full.format(dateOf(weekKeysNow[i]))} · ${fmt(values[i])}` : `${WEEKDAYS[i]} · Ø ${fmt(values[i])} (${plural(counts[i], 'Tag', 'Tage')})`),
     aria: 'Arbeitsstunden je Wochentag',
   });
 }
@@ -394,14 +454,21 @@ function renderBars(container, values, { label, tip, aria }) {
 }
 const hideTip = () => { el.tooltip.hidden = true; };
 document.addEventListener('pointerdown', ev => { if (!ev.target.closest('.chart')) hideTip(); });
+document.addEventListener('pointercancel', hideTip);
+addEventListener('scroll', hideTip, { passive: true });
 
 /* ================= Profil & Backup ================= */
 
-el.userName.addEventListener('change', () => {
+let nameTimer;
+function saveName() {
+  clearTimeout(nameTimer);
   data.name = sanitize({ name: el.userName.value }).name;
   save();
-  render();
-});
+  el.greeting.textContent = data.name ? `Hallo, ${data.name}` : '';
+}
+el.userName.addEventListener('input', () => { clearTimeout(nameTimer); nameTimer = setTimeout(saveName, 400); });
+el.userName.addEventListener('change', saveName);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveName(); });
 el.userName.addEventListener('keydown', ev => { if (ev.key === 'Enter') el.userName.blur(); });
 
 $('#backup-save').addEventListener('click', () => {
@@ -425,11 +492,15 @@ $('#backup-load').addEventListener('change', async ev => {
   }
 });
 
-// iPhone: Teilen-Menü (in Dateien sichern, AirDrop …); sonst normaler Download
+// iPhone: Teilen-Menü (in Dateien sichern, AirDrop …); sonst normaler Download.
+// In der Home-Bildschirm-App führt ein Download in eine Sackgasse – dort nur teilen.
 async function shareOrDownload(file) {
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file], title: file.name }); return; }
-    catch (e) { if (e.name === 'AbortError') return; }
+    catch (e) {
+      if (e.name === 'AbortError') return;
+      if (isStandalone) return alert(`Teilen fehlgeschlagen (${e.message}). Bitte noch einmal versuchen.`);
+    }
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(file);
@@ -452,25 +523,35 @@ function exportRange() {
     const start = new Date(y, m - 1, 1);
     return { start, end: new Date(y, m, 1), label: dateFmt.month.format(start), file: ef.month.value };
   }
-  const fy = Number(ef.fromYear.value), fw = Number(ef.fromWeek.value);
-  const ty = Number(ef.toYear.value), tw = Number(ef.toWeek.value);
-  const valid = (y, w) => Number.isInteger(y) && y >= 2000 && y <= 2100 && Number.isInteger(w) && w >= 1 && w <= weeksInYear(y);
-  if (!valid(fy, fw) || !valid(ty, tw)) return null;
-  const start = isoWeekMonday(fy, fw), end = addDays(isoWeekMonday(ty, tw), 7);
-  if (end <= start) return null;
-  const same = fy === ty && fw === tw;
+  if (!DATE_KEY.test(ef.fromWeek.value) || !DATE_KEY.test(ef.toWeek.value)) return null;
+  const start = dateOf(ef.fromWeek.value), last = dateOf(ef.toWeek.value);
+  if (last < start) return { error: '„Bis“ liegt vor „Von“.' };
+  const same = +last === +start;
+  const fileKw = d => `${isoYear(d)}-KW${pad(isoWeek(d))}`;
   return {
-    start, end,
-    label: same ? `KW ${fw}/${fy}` : `KW ${fw}/${fy} – KW ${tw}/${ty}`,
-    file: same ? `${fy}-KW${pad(fw)}` : `${fy}-KW${pad(fw)}_${ty}-KW${pad(tw)}`,
+    start, end: addDays(last, 7),
+    label: same ? weekLabel(start) : `${weekLabel(start)} – ${weekLabel(last)}`,
+    file: same ? fileKw(start) : `${fileKw(start)}_${fileKw(last)}`,
   };
+}
+
+// Wochenliste: zwei Jahre zurück bis acht Wochen voraus, neueste oben
+function fillWeekOptions() {
+  const current = monday(new Date());
+  const options = [];
+  for (let i = 8; i >= -104; i--) {
+    const mo = addDays(current, 7 * i);
+    options.push(`<option value="${keyOf(mo)}">${weekLabel(mo)} · ${dateFmt.short.format(mo)}–${dateFmt.short.format(addDays(mo, 6))}</option>`);
+  }
+  ef.fromWeek.innerHTML = ef.toWeek.innerHTML = options.join('');
+  ef.fromWeek.value = ef.toWeek.value = keyOf(current);
 }
 
 function updateExportInfo() {
   const r = exportRange();
-  el.exportInfo.textContent = r
+  el.exportInfo.textContent = r?.error ?? (r
     ? `${dateFmt.date.format(r.start)} – ${dateFmt.date.format(addDays(r.end, -1))}`
-    : 'Bitte einen gültigen Zeitraum angeben.';
+    : 'Bitte einen Zeitraum wählen.');
 }
 
 function setExportMode(mode) {
@@ -486,17 +567,17 @@ ef.addEventListener('input', updateExportInfo);
 $('#export-cancel').addEventListener('click', () => el.exportDialog.close());
 
 $('#export-open').addEventListener('click', () => {
-  const now = new Date();
-  ef.month.value = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
-  ef.fromYear.value = ef.toYear.value = isoYear(now);
-  ef.fromWeek.value = ef.toWeek.value = isoWeek(now);
+  // Anfang des Monats: meist will man den Vormonat abrechnen
+  const now = new Date(), m = new Date(now.getFullYear(), now.getMonth() - (now.getDate() <= 7 ? 1 : 0), 1);
+  ef.month.value = `${m.getFullYear()}-${pad(m.getMonth() + 1)}`;
+  fillWeekOptions();
   setExportMode(exportMode);
   el.exportDialog.showModal();
 });
 
 ef.addEventListener('submit', ev => {
   const range = exportRange();
-  if (!range) { ev.preventDefault(); updateExportInfo(); return; }
+  if (!range || range.error) { ev.preventDefault(); updateExportInfo(); return; }
   exportXlsx(range);
 });
 
@@ -624,20 +705,28 @@ function render() {
   else renderDash();
 }
 
-// Zurück aus dem Hintergrund / neuer Tag: auf heute springen, wenn man vorher „heute“ angesehen hat
-let lastToday = todayKey();
+// Zurück aus dem Hintergrund: an einem neuen Tag oder nach längerer Pause wieder „Heute“ zeigen
+const RETURN_TO_TODAY_MS = 30 * MINUTE;
+let lastToday = todayKey(), hiddenSince = 0;
 function refresh() {
   const today = todayKey();
-  if (today !== lastToday) {
-    if (currentDay === lastToday) currentDay = today;
+  const away = hiddenSince && Date.now() - hiddenSince > RETURN_TO_TODAY_MS;
+  hiddenSince = 0;
+  if (today !== lastToday || away) {
     lastToday = today;
+    if (!el.exportDialog.open && !el.blockDialog.open) { currentDay = today; return show('day'); }
   }
-  if (!el.exportDialog.open) render();
+  if (!el.exportDialog.open && !el.blockDialog.open) render();
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenSince = Date.now();
+  else refresh();
+});
 addEventListener('pageshow', refresh);                               // Safari: Rückkehr aus dem bfcache
 setInterval(() => { if (!document.hidden && findOpen()) refresh(); }, 30_000);
 addEventListener('storage', e => { if (e.key === STORAGE_KEY) { data = load(); render(); } });
+
+$('#standalone-hint').hidden = isStandalone;
 
 // Safari darf Website-Daten nach längerer Nichtnutzung löschen – um dauerhaften Speicher bitten
 navigator.storage?.persist?.().catch(() => {});

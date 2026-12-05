@@ -26,7 +26,10 @@
       <header class="head">
         <button class="nav" data-day-step="-1" aria-label="Vorheriger Tag">‹</button>
         <div class="title">
-          <h1 id="day-title"></h1>
+          <label class="pick">
+            <h1 id="day-title"></h1>
+            <input id="day-pick" type="date" aria-label="Datum wählen">
+          </label>
           <button id="day-today" class="link" hidden>Zu heute</button>
         </div>
         <button class="nav" data-day-step="1" aria-label="Nächster Tag">›</button>
@@ -102,6 +105,7 @@
       <div class="card">
         <h2>Daten</h2>
         <p class="muted small">Alles wird nur auf diesem Gerät gespeichert. Mach regelmäßig ein Backup.</p>
+        <p id="standalone-hint" class="hint small" hidden>Tipp: Über <b>Teilen → Zum Home-Bildschirm</b> wird daraus eine App. Achtung: Safari und die Home-Bildschirm-App speichern getrennt – vorhandene Daten per Backup übertragen.</p>
         <div class="row">
           <button id="export-open" class="primary">Excel-Export</button>
           <button id="backup-save" class="secondary">Backup speichern</button>
@@ -127,16 +131,31 @@
       <div id="export-month" class="fields">
         <label class="stack">Monat <input class="input" type="month" name="month"></label>
       </div>
-      <div id="export-weeks" class="fields two" hidden>
-        <label class="stack">Von Jahr <input class="input" type="number" name="fromYear" inputmode="numeric" min="2000" max="2100"></label>
-        <label class="stack">Von KW <input class="input" type="number" name="fromWeek" inputmode="numeric" min="1" max="53"></label>
-        <label class="stack">Bis Jahr <input class="input" type="number" name="toYear" inputmode="numeric" min="2000" max="2100"></label>
-        <label class="stack">Bis KW <input class="input" type="number" name="toWeek" inputmode="numeric" min="1" max="53"></label>
+      <div id="export-weeks" class="fields" hidden>
+        <label class="stack">Von <select class="input" name="fromWeek"></select></label>
+        <label class="stack">Bis <select class="input" name="toWeek"></select></label>
       </div>
       <p id="export-info" class="muted small" aria-live="polite"></p>
       <div class="row end">
         <button type="submit" class="primary">Exportieren</button>
         <button type="button" id="export-cancel" class="secondary">Abbrechen</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="block-dialog" aria-labelledby="block-title">
+    <form method="dialog" id="block-form">
+      <h2 id="block-title"></h2>
+      <p id="block-hint" class="muted small"></p>
+      <div class="fields two">
+        <label class="stack">Von <input class="input" type="time" name="from" required></label>
+        <label class="stack">Bis <input class="input" type="time" name="to"></label>
+      </div>
+      <div class="row end">
+        <button type="submit" class="primary">Speichern</button>
+        <button type="button" id="block-cancel" class="secondary">Abbrechen</button>
+        <span class="spacer"></span>
+        <button type="button" id="block-delete" class="danger">Löschen</button>
       </div>
     </form>
   </dialog>

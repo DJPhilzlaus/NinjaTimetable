@@ -1,5 +1,5 @@
 // Offline-Cache: Netz zuerst (Updates kommen sofort an), bei Funkloch nach 3 s der Cache.
-const CACHE = 'ninjatimetable-v3';
+const CACHE = 'ninjatimetable-v4';
 const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'icon.svg', 'apple-touch-icon.png', 'manifest.webmanifest'];
 const NETWORK_TIMEOUT_MS = 3000;
 
