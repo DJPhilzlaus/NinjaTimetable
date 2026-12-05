@@ -103,6 +103,26 @@
       </div>
 
       <div class="card">
+        <h2>Synchronisierung</h2>
+        <p id="sync-status" class="muted small" aria-live="polite"></p>
+        <form id="sync-form" class="fields" autocomplete="off">
+          <p class="muted small">Gleicht die Zeiten über GitHub zwischen Laptop und Handy ab. Die Daten werden vorher auf dem Gerät verschlüsselt. Auf GitHub ist ohne das Passwort nichts lesbar.</p>
+          <label class="stack">Repo <input class="input" name="repo" placeholder="besitzer/NinjaTimetable" autocapitalize="off" spellcheck="false" required></label>
+          <label class="stack">GitHub-Token <input class="input" name="token" type="password" autocomplete="off" required></label>
+          <label class="stack">Passwort für die Verschlüsselung <input class="input" name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+          <p class="muted small">Auf jedem Gerät dasselbe Passwort verwenden. Geht es verloren, sind die Daten auf GitHub nicht wiederherstellbar.</p>
+          <button type="submit" class="primary">Verbinden</button>
+        </form>
+        <div id="sync-connected" hidden>
+          <p class="small">Verbunden mit <b id="sync-repo"></b></p>
+          <div class="row">
+            <button id="sync-now" class="secondary">Jetzt synchronisieren</button>
+            <button id="sync-disconnect" class="danger">Trennen</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
         <h2>Daten</h2>
         <p class="muted small">Alles wird nur auf diesem Gerät gespeichert. Mach regelmäßig ein Backup.</p>
         <p id="standalone-hint" class="hint small" hidden>Tipp: Über <b>Teilen → Zum Home-Bildschirm</b> wird daraus eine App. Achtung: Safari und die Home-Bildschirm-App speichern getrennt – vorhandene Daten per Backup übertragen.</p>

@@ -162,3 +162,6 @@ dialog::backdrop { background: rgba(0,0,0,.4); }
 }
 .tabbar .ico { font-size: 22px; line-height: 1; }
 .tabbar button[aria-current="page"] { color: var(--accent); }
+
+#sync-status.error { color: var(--danger); }
+#sync-form { margin-top: 4px; }

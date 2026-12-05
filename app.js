@@ -30,6 +30,7 @@ const el = {
   hoursSummary: $('#hours-summary'), hoursChart: $('#hours-chart'),
   userName: $('#user-name'), tooltip: $('#tooltip'),
   blockDialog: $('#block-dialog'), blockForm: $('#block-form'),
+  syncForm: $('#sync-form'), syncConnected: $('#sync-connected'), syncRepo: $('#sync-repo'), syncStatus: $('#sync-status'),
   exportDialog: $('#export-dialog'), exportForm: $('#export-form'), exportInfo: $('#export-info'),
 };
 
@@ -95,7 +96,12 @@ function sanitize(raw) {
     if (clean.length) days[key] = sortBlocks(clean);
   }
   const name = typeof raw?.name === 'string' ? raw.name.replace(/[\x00-\x1F\x7F]/g, '').trim().slice(0, 80) : '';
-  return { name, days };
+  // meta: Änderungszeitpunkt je Tag und für den Namen – Grundlage für den Abgleich zwischen Geräten.
+  // Ein Zeitstempel ohne Tag (gelöscht) bleibt stehen, damit der Tag nicht von einem anderen Gerät zurückkommt.
+  const stamp = v => (Number.isFinite(v) && v > 0 ? v : 0);
+  const metaDays = {};
+  for (const [key, t] of Object.entries(raw?.meta?.days ?? {})) if (DATE_KEY.test(key) && stamp(t)) metaDays[key] = t;
+  return { name, days, meta: { name: stamp(raw?.meta?.name), days: metaDays } };
 }
 
 function load() {
@@ -104,10 +110,23 @@ function load() {
 }
 
 let data = load();
+let saved = structuredClone(data);              // zuletzt gespeicherter Stand, um Änderungen zu erkennen
 
+function persist() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  saved = structuredClone(data);
+}
+
+// Speichert und markiert jeden geänderten Tag (und den Namen) mit dem aktuellen Zeitpunkt.
 function save() {
   for (const k of Object.keys(data.days)) if (!data.days[k].length) delete data.days[k];
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  const now = Date.now();
+  for (const k of new Set([...Object.keys(data.days), ...Object.keys(saved.days)])) {
+    if (JSON.stringify(data.days[k]) !== JSON.stringify(saved.days[k])) data.meta.days[k] = now;
+  }
+  if (data.name !== saved.name) data.meta.name = now;
+  persist();
+  sync.schedule();
 }
 
 function sortBlocks(list) { return list.sort((a, b) => a.from.localeCompare(b.from)); }
@@ -712,6 +731,223 @@ function zipStore(files) {
   return new Blob([...local, ...central, end]);
 }
 
+/* ================= GitHub-Synchronisierung (Ende-zu-Ende verschlüsselt) =================
+ * Die Daten liegen als data/zeiten.json im angegebenen Repo – verschlüsselt mit AES-256-GCM.
+ * Der Schlüssel wird per PBKDF2 aus dem Passwort abgeleitet und nicht exportierbar in IndexedDB
+ * gespeichert; Passwort und Klartext verlassen das Gerät nie. */
+
+const SYNC_KEY = 'ninjatimetable.sync';         // { repo, token, salt } – im localStorage
+const SYNC_PATH = 'data/zeiten.json';
+const PBKDF2_ITERATIONS = 600_000;
+const SYNC_DELAY_MS = 3000;
+
+const b64 = {
+  encode(bytes) {
+    const arr = new Uint8Array(bytes);
+    let s = '';
+    for (let i = 0; i < arr.length; i += 0x8000) s += String.fromCharCode(...arr.subarray(i, i + 0x8000));
+    return btoa(s);
+  },
+  decode: str => Uint8Array.from(atob(str.replace(/\s/g, '')), c => c.charCodeAt(0)),
+};
+
+// Kleiner IndexedDB-Speicher für den CryptoKey (lässt sich dort nicht auslesen, nur benutzen)
+const keyStore = {
+  open: () => new Promise((resolve, reject) => {
+    const req = indexedDB.open('ninjatimetable', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('keys');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  }),
+  async run(mode, fn) {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const req = fn(db.transaction('keys', mode).objectStore('keys'));
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  },
+  get: () => keyStore.run('readonly', s => s.get('sync')),
+  set: key => keyStore.run('readwrite', s => s.put(key, 'sync')),
+  clear: () => keyStore.run('readwrite', s => s.delete('sync')),
+};
+
+async function deriveKey(password, salt) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PBKDF2_ITERATIONS },
+    base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
+async function encrypt(key, salt, payload) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(payload)));
+  return { v: 1, kdf: { name: 'PBKDF2', hash: 'SHA-256', iterations: PBKDF2_ITERATIONS, salt: b64.encode(salt) }, iv: b64.encode(iv), ct: b64.encode(ct) };
+}
+
+async function decrypt(key, envelope) {
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64.decode(envelope.iv) }, key, b64.decode(envelope.ct));
+  return sanitize(JSON.parse(new TextDecoder().decode(plain)));
+}
+
+// Abgleich zweier Stände: je Tag (und für den Namen) gewinnt die jüngere Änderung.
+function merge(local, remote) {
+  const out = { name: local.name, days: {}, meta: { name: local.meta.name, days: {} } };
+  if (remote.meta.name > local.meta.name) { out.name = remote.name; out.meta.name = remote.meta.name; }
+  const keys = new Set([local, remote].flatMap(d => [...Object.keys(d.days), ...Object.keys(d.meta.days)]));
+  for (const k of keys) {
+    const src = (remote.meta.days[k] ?? 0) > (local.meta.days[k] ?? 0) ? remote : local;
+    if (src.days[k]) out.days[k] = structuredClone(src.days[k]);
+    if (src.meta.days[k]) out.meta.days[k] = src.meta.days[k];
+  }
+  return out;
+}
+
+// Stabile Darstellung (sortierte Schlüssel) zum Vergleichen zweier Stände
+const canonical = d => JSON.stringify({
+  name: d.name,
+  days: Object.fromEntries(Object.entries(d.days).sort()),
+  meta: { name: d.meta.name, days: Object.fromEntries(Object.entries(d.meta.days).sort()) },
+});
+
+class SyncError extends Error {}
+
+const sync = {
+  config: null, key: null, timer: 0, running: null, again: false,
+
+  async init() {
+    try { this.config = JSON.parse(localStorage.getItem(SYNC_KEY)); } catch { this.config = null; }
+    if (this.config) this.key = await keyStore.get().catch(() => null);
+    this.renderSettings();
+    if (this.ready) this.run();
+  },
+
+  get ready() { return Boolean(this.config && this.key); },
+
+  async api(method, body) {
+    const { repo, token } = this.config;
+    const url = `https://api.github.com/repos/${repo}/contents/${SYNC_PATH}`;
+    const res = await fetch(method === 'GET' ? `${url}?t=${Date.now()}` : url, {
+      method, cache: 'no-store',
+      headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28' },
+      body: body && JSON.stringify(body),
+    });
+    if (res.status === 401) throw new SyncError('Token ungültig oder abgelaufen.');
+    if (res.status === 403) throw new SyncError('Token hat keine Schreibrechte (Contents: Read and write).');
+    if (method === 'GET' && res.status === 404) return null;
+    if (res.status === 404) throw new SyncError('Repo nicht gefunden – Name prüfen oder Token-Zugriff erweitern.');
+    if (res.status === 409 || res.status === 422) return { conflict: true };
+    if (!res.ok) throw new SyncError(`GitHub antwortet mit Fehler ${res.status}.`);
+    return res.json();
+  },
+
+  async readRemote() {
+    const file = await this.api('GET');
+    if (!file) return { sha: undefined, envelope: null };
+    return { sha: file.sha, envelope: JSON.parse(new TextDecoder().decode(b64.decode(file.content))) };
+  },
+
+  schedule() {
+    if (!this.ready) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.run(), SYNC_DELAY_MS);
+    this.status('Änderung wird hochgeladen …');
+  },
+
+  // Holen → zusammenführen → ggf. lokal übernehmen → ggf. hochladen. Läuft nie doppelt.
+  async run() {
+    if (!this.ready) return;
+    if (this.running) { this.again = true; return this.running; }
+    clearTimeout(this.timer);
+    this.running = (async () => {
+      this.status('Synchronisiere …');
+      try {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const { sha, envelope } = await this.readRemote();
+          let remote = null;
+          if (envelope) {
+            if (envelope.kdf?.salt !== this.config.salt) throw new SyncError('Die Daten wurden mit einem anderen Passwort verschlüsselt – bitte neu verbinden.');
+            remote = await decrypt(this.key, envelope).catch(() => { throw new SyncError('Entschlüsseln fehlgeschlagen – bitte neu verbinden.'); });
+          }
+          const merged = remote ? merge(data, remote) : data;
+          if (canonical(merged) !== canonical(data)) { data = merged; persist(); render(); }
+          if (remote && canonical(merged) === canonical(remote)) break;
+          const content = btoa(JSON.stringify(await encrypt(this.key, b64.decode(this.config.salt), merged)));
+          const res = await this.api('PUT', { message: 'NinjaTimetable: Zeiten aktualisiert', content, sha });
+          if (!res.conflict) break;                     // sonst: jemand war schneller → neu holen
+        }
+        this.status(`Synchronisiert · ${nowHHMM()} Uhr`);
+      } catch (e) {
+        this.status(e instanceof SyncError ? e.message : navigator.onLine ? `Fehler: ${e.message}` : 'Offline – wird später synchronisiert.', true);
+      } finally {
+        this.running = null;
+        if (this.again) { this.again = false; this.run(); }
+      }
+    })();
+    return this.running;
+  },
+
+  async connect(repo, token, password) {
+    this.config = { repo, token, salt: '' };
+    const { envelope } = await this.readRemote();
+    const salt = envelope ? b64.decode(envelope.kdf.salt) : crypto.getRandomValues(new Uint8Array(16));
+    const key = await deriveKey(password, salt);
+    if (envelope) await decrypt(key, envelope).catch(() => { throw new SyncError('Passwort falsch.'); });
+    this.config.salt = b64.encode(salt);
+    this.key = key;
+    localStorage.setItem(SYNC_KEY, JSON.stringify(this.config));
+    await keyStore.set(key).catch(() => {});      // ohne IndexedDB: Passwort nach Neustart erneut nötig
+    this.renderSettings();
+    await this.run();
+  },
+
+  async disconnect() {
+    clearTimeout(this.timer);
+    this.config = this.key = null;
+    localStorage.removeItem(SYNC_KEY);
+    await keyStore.clear().catch(() => {});
+    this.renderSettings();
+  },
+
+  status(text, isError = false) {
+    el.syncStatus.textContent = text;
+    el.syncStatus.classList.toggle('error', isError);
+  },
+
+  renderSettings() {
+    const connected = this.ready;
+    el.syncForm.hidden = connected;
+    el.syncConnected.hidden = !connected;
+    if (connected) el.syncRepo.textContent = this.config.repo;
+    else if (this.config) this.status('Bitte Passwort erneut eingeben.', true);
+    else this.status('Nicht verbunden – Daten liegen nur auf diesem Gerät.');
+    if (this.config && !connected) el.syncForm.repo.value = this.config.repo;
+  },
+};
+
+el.syncForm.addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const f = el.syncForm, repo = f.repo.value.trim(), token = f.token.value.trim(), password = f.password.value;
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return sync.status('Repo bitte als „besitzer/name“ angeben.', true);
+  if (password.length < 8) return sync.status('Passwort bitte mit mindestens 8 Zeichen.', true);
+  const button = f.querySelector('button[type="submit"]');
+  button.disabled = true;
+  sync.status('Verbinde …');
+  try {
+    await sync.connect(repo, token, password);
+    f.reset();
+  } catch (e) {
+    sync.config = null;
+    sync.status(e instanceof SyncError ? e.message : `Verbindung fehlgeschlagen: ${e.message}`, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+$('#sync-now').addEventListener('click', () => sync.run());
+$('#sync-disconnect').addEventListener('click', () => {
+  if (confirm('Synchronisierung auf diesem Gerät beenden? Die Daten bleiben hier und auf GitHub erhalten.')) sync.disconnect();
+});
+addEventListener('online', () => sync.run());
+
 /* ================= Render & Lebenszyklus ================= */
 
 function render() {
@@ -736,11 +972,11 @@ function refresh() {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) hiddenSince = Date.now();
-  else refresh();
+  else { refresh(); sync.run(); }
 });
 addEventListener('pageshow', refresh);                               // Safari: Rückkehr aus dem bfcache
 setInterval(() => { if (!document.hidden && findOpen()) refresh(); }, 30_000);
-addEventListener('storage', e => { if (e.key === STORAGE_KEY) { data = load(); render(); } });
+addEventListener('storage', e => { if (e.key === STORAGE_KEY) { data = load(); saved = structuredClone(data); render(); } });
 
 $('#standalone-hint').hidden = isStandalone;
 
@@ -748,6 +984,7 @@ $('#standalone-hint').hidden = isStandalone;
 navigator.storage?.persist?.().catch(() => {});
 
 render();
+sync.init();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
