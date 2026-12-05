@@ -17,9 +17,7 @@
 
   addEventListener('load', () => setTimeout(() => {
     if (window.ninjaStarted) return;
-    const hint = location.protocol === 'file:'
-      ? 'Die Seite wurde direkt als Datei geöffnet. Bitte über einen Webserver öffnen, z. B. in VS Code: Rechtsklick auf index.html → „Open with Live Server“.'
-      : 'Bitte die Seite mit Strg+F5 neu laden.';
+    const hint = 'Bitte die Seite mit Strg+F5 neu laden. Hilft das nicht: im Projektordner „npm run build“ ausführen.';
     show(`Die App konnte nicht starten. ${hint}${errors.length ? ` Fehler: ${errors.join(' · ')}` : ''}`);
   }, 1500));
 })();

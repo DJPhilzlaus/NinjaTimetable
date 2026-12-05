@@ -1,6 +1,6 @@
 // Offline-Cache: Netz zuerst (Updates kommen sofort an), bei Funkloch nach 3 s der Cache.
-const CACHE = 'ninjatimetable-v8';
-const ASSETS = ['./', 'index.html', 'style.css', 'js/boot.js', 'js/app.js', 'js/dates.js', 'js/model.js', 'js/xlsx.js', 'js/crypto.js', 'js/sync.js', 'icon.svg', 'apple-touch-icon.png', 'manifest.webmanifest'];
+const CACHE = 'ninjatimetable-v9';
+const ASSETS = ['./', 'index.html', 'style.css', 'js/boot.js', 'js/app.bundle.js', 'icon.svg', 'apple-touch-icon.png', 'manifest.webmanifest'];
 const NETWORK_TIMEOUT_MS = 3000;
 
 self.addEventListener('install', event => {

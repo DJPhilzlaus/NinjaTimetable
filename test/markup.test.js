@@ -46,10 +46,17 @@ test('jede CSS-Klasse wird verwendet', () => {
 test('Service Worker cached nur vorhandene Dateien und alle Module', () => {
   const assets = JSON.parse(sw.match(/const ASSETS = (\[[^\]]+\])/)[1].replace(/'/g, '"'));
   for (const a of assets.filter(a => a !== './')) assert.ok(existsSync(new URL(`../${a}`, import.meta.url)), a);
-  for (const m of ['js/boot.js', 'js/app.js', 'js/dates.js', 'js/model.js', 'js/xlsx.js', 'js/crypto.js', 'js/sync.js']) assert.ok(assets.includes(m), m);
+  for (const m of ['js/boot.js', 'js/app.bundle.js']) assert.ok(assets.includes(m), m);
 });
 
 test('privat: nicht indexierbar, kein Referrer', () => {
   assert.match(html, /name="robots" content="noindex/);
   assert.match(html, /name="referrer" content="no-referrer"/);
+});
+
+test('js/app.bundle.js ist aktuell (sonst: node tools/build.mjs)', async () => {
+  const { bundle } = await import('../tools/build.mjs');
+  assert.equal(read('js/app.bundle.js'), bundle(), 'Bundle veraltet – „node tools/build.mjs“ ausführen');
+  assert.match(html, /<script src="js\/app\.bundle\.js"><\/script>/);
+  assert.doesNotMatch(html, /type="module"/, 'Module funktionieren nicht per Doppelklick (file://)');
 });

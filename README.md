@@ -40,15 +40,18 @@ Die Seite verbietet Suchmaschinen das Indexieren (`noindex`) und gibt keinen Ref
 
 ## Lokal starten
 
-Die App besteht aus ES-Modulen. Browser laden die nur über einen Webserver, nicht per Doppelklick (`file://`). Am einfachsten geht es in VS Code mit der Erweiterung **Live Server**: Rechtsklick auf `index.html` → *Open with Live Server*.
+`index.html` per Doppelklick öffnen – fertig. Live Server oder ein anderer Webserver funktioniert ebenso.
 
-Es gibt keinen Build-Schritt und keine Abhängigkeiten.
+Der Quellcode liegt als ES-Module in `js/`. Weil Browser Module per Doppelklick (`file://`) nicht laden, fasst `npm run build` sie zu `js/app.bundle.js` zusammen. Die Seite lädt nur diese Datei. **Nach jeder Änderung an `js/*.js` also `npm run build` ausführen.** Ein Test schlägt fehl, wenn das vergessen wurde. Abhängigkeiten gibt es keine.
 
 ## Aufbau
 
 | Datei | Inhalt |
 |---|---|
 | `index.html`, `style.css` | Oberfläche |
+| `js/app.bundle.js` | aus den Modulen erzeugt, wird von der Seite geladen |
+| `js/boot.js` | zeigt einen Hinweis auf der Seite, falls die App nicht startet |
+| `tools/build.mjs` | erzeugt das Bundle |
 | `js/app.js` | Ansichten, Eingaben, Dialoge (einziger Teil mit DOM) |
 | `js/dates.js` | Datum, ISO-Kalenderwochen, Formatierung |
 | `js/model.js` | Datenmodell, Validierung, Berechnungen, Abgleich |

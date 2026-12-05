@@ -5,6 +5,7 @@
   "type": "module",
   "engines": { "node": ">=20" },
   "scripts": {
+    "build": "node tools/build.mjs",
     "test": "node --import ./test/setup.js --test --experimental-test-coverage --test-coverage-include=js/**"
   }
 }
