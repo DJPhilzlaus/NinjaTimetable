@@ -1,330 +1,423 @@
 'use strict';
 
-/* NinjaTimetable – Arbeitszeiten je Tag, lokal gespeichert.
-   Speicherformat (localStorage):
-   { name: "…", days: { "2026-12-05": [ { from: "08:00", to: "12:30" }, { from: "13:00", to: null } ] } }
-   to === null  -> Block läuft noch (eingestempelt).
-   to <= from   -> Block geht über Mitternacht. */
+/* NinjaTimetable – Arbeitszeiten je Tag, nur lokal gespeichert.
+ *
+ * Speicherformat (localStorage):
+ *   { name: string, days: { "JJJJ-MM-TT": [ { from: "HH:MM", to: "HH:MM" | null } ] } }
+ *   to === null  → Block läuft noch (eingestempelt).
+ *   to <= from   → Block endet am Folgetag (über Mitternacht).
+ * Ein Block zählt immer zu dem Tag, an dem er beginnt. */
 
-const KEY = 'ninjatimetable.v2';
+const STORAGE_KEY = 'ninjatimetable.v2';
 const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
-const $ = (s, r = document) => r.querySelector(s);
-const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const MINUTE = 60_000;
+const MAX_OPEN_MIN = 24 * 60;            // länger offene Blöcke gelten als vergessen
+const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-/* ---------- Speicher ---------- */
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-function load() {
-  try {
-    const d = JSON.parse(localStorage.getItem(KEY));
-    if (d && typeof d.days === 'object') return { name: typeof d.name === 'string' ? d.name : '', days: d.days };
-  } catch { /* leer starten */ }
-  return { name: '', days: {} };
-}
-let data = load();
-function save() {
-  for (const k of Object.keys(data.days)) if (!data.days[k].length) delete data.days[k];
-  localStorage.setItem(KEY, JSON.stringify(data));
-}
+/* ================= DOM ================= */
 
-/* ---------- Datum & Zeit ---------- */
+const el = {
+  dayTitle: $('#day-title'), dayToday: $('#day-today'), dayTotal: $('#day-total'),
+  dayBlocks: $('#day-blocks'), addForm: $('#add-form'), clockBtn: $('#clock-btn'),
+  weekTitle: $('#week-title'), weekRange: $('#week-range'), weekDays: $('#week-days'), weekTotal: $('#week-total'),
+  greeting: $('#dash-greeting'), dashWeek: $('#dash-week'), dashWeekSub: $('#dash-week-sub'),
+  daysSummary: $('#days-summary'), daysChart: $('#days-chart'), topDays: $('#top-days'),
+  hoursSummary: $('#hours-summary'), hoursChart: $('#hours-chart'),
+  userName: $('#user-name'), tooltip: $('#tooltip'),
+  exportDialog: $('#export-dialog'), exportForm: $('#export-form'), exportInfo: $('#export-info'),
+};
+
+/* ================= Hilfsfunktionen ================= */
 
 const pad = n => String(n).padStart(2, '0');
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const sum = arr => arr.reduce((a, b) => a + b, 0);
+
+// Dauer in Minuten → "7:05 h" (erst runden, dann teilen – sonst entsteht "1:60")
+function fmt(min) {
+  const m = Math.round(min);
+  return `${Math.floor(m / 60)}:${pad(m % 60)} h`;
+}
+
+const dateFmt = {
+  long: new Intl.DateTimeFormat('de-DE', { weekday: 'long', day: 'numeric', month: 'long' }),
+  today: new Intl.DateTimeFormat('de-DE', { weekday: 'short', day: 'numeric', month: 'short' }),
+  short: new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit' }),
+  full: new Intl.DateTimeFormat('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }),
+  date: new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }),
+  month: new Intl.DateTimeFormat('de-DE', { month: 'long', year: 'numeric' }),
+};
+
+/* ================= Datum ================= */
+
 const keyOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-// Datum aus Schlüssel immer lokal bauen (Safari parst "YYYY-MM-DD" sonst als UTC)
-const dateOf = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
-const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
-const monday = d => addDays(new Date(d.getFullYear(), d.getMonth(), d.getDate()), -((d.getDay() + 6) % 7));
+// Immer lokal bauen – Safari liest "JJJJ-MM-TT" sonst als UTC.
+const dateOf = (key, hhmm = '00:00', dayOffset = 0) => {
+  const [y, m, d] = key.split('-').map(Number);
+  const [h, mi] = hhmm.split(':').map(Number);
+  return new Date(y, m - 1, d + dayOffset, h, mi);
+};
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const weekdayIndex = d => (d.getDay() + 6) % 7;                 // Mo = 0 … So = 6
+const monday = d => addDays(d, -weekdayIndex(d));
 const todayKey = () => keyOf(new Date());
-const toMin = hhmm => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m; };
 const nowHHMM = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
+// ISO-8601: Woche und Jahr richten sich nach dem Donnerstag der Woche
+const thursday = d => addDays(d, 3 - weekdayIndex(d));
+const isoYear = d => thursday(d).getFullYear();
 function isoWeek(d) {
-  const t = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 3 - ((d.getDay() + 6) % 7));
-  const w1 = new Date(t.getFullYear(), 0, 4);
-  return 1 + Math.round(((t - w1) / 864e5 - 3 + ((w1.getDay() + 6) % 7)) / 7);
+  const th = thursday(d);
+  return 1 + Math.round((th - monday(new Date(th.getFullYear(), 0, 4))) / (7 * 864e5));
 }
+const isoWeekMonday = (year, week) => addDays(monday(new Date(year, 0, 4)), (week - 1) * 7);
+const weeksInYear = year => isoWeek(new Date(year, 11, 28));
+const weekLabel = d => `KW ${isoWeek(d)}/${isoYear(d)}`;
 
-// Start- und Endminute eines Blocks (Ende kann > 1440 sein bei Mitternacht)
-function span(dayKey, b) {
-  const s = toMin(b.from);
-  let e;
-  if (b.to == null) {
-    if (dayKey !== todayKey()) return null;
-    const n = new Date();
-    e = n.getHours() * 60 + n.getMinutes();
-  } else {
-    e = toMin(b.to);
+/* ================= Daten ================= */
+
+// Prüft fremde/alte Daten streng – ungültige Einträge werden verworfen.
+function sanitize(raw) {
+  const days = {};
+  const src = raw && typeof raw.days === 'object' && raw.days && !Array.isArray(raw.days) ? raw.days : {};
+  for (const [key, blocks] of Object.entries(src)) {
+    if (!DATE_KEY.test(key) || !Array.isArray(blocks)) continue;
+    const clean = blocks
+      .filter(b => b && HHMM.test(b.from) && (b.to === null || HHMM.test(b.to)) && b.from !== b.to)
+      .map(b => ({ from: b.from, to: b.to }));
+    if (clean.length) days[key] = sortBlocks(clean);
   }
-  if (e <= s && b.to != null) e += 1440;
-  return e > s ? [s, e] : null;
+  const name = typeof raw?.name === 'string' ? raw.name.replace(/[\x00-\x1F\x7F]/g, '').trim().slice(0, 80) : '';
+  return { name, days };
 }
-const blockMin = (k, b) => { const sp = span(k, b); return sp ? sp[1] - sp[0] : 0; };
-const dayMin = k => (data.days[k] || []).reduce((a, b) => a + blockMin(k, b), 0);
-const fmt = min => `${Math.floor(min / 60)}:${pad(Math.round(min % 60))} h`;
 
-const fmtLong = d => d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
-const fmtShort = d => d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+function load() {
+  try { return sanitize(JSON.parse(localStorage.getItem(STORAGE_KEY))); }
+  catch { return sanitize(null); }
+}
 
-/* ---------- Navigation ---------- */
+let data = load();
+
+function save() {
+  for (const k of Object.keys(data.days)) if (!data.days[k].length) delete data.days[k];
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+}
+
+function sortBlocks(list) { return list.sort((a, b) => a.from.localeCompare(b.from)); }
+function addBlock(key, block) {
+  (data.days[key] ||= []).push(block);
+  sortBlocks(data.days[key]);
+}
+
+// Start/Ende eines Blocks als echte Zeitpunkte (Sommerzeit wird so korrekt gerechnet)
+function blockRange(key, b) {
+  const start = dateOf(key, b.from);
+  if (b.to === null) {
+    const now = new Date();
+    return now > start ? [start, new Date(Math.min(now, start.getTime() + MAX_OPEN_MIN * MINUTE))] : null;
+  }
+  const end = dateOf(key, b.to, b.to <= b.from ? 1 : 0);
+  return [start, end];
+}
+const blockMin = (key, b) => { const r = blockRange(key, b); return r ? (r[1] - r[0]) / MINUTE : 0; };
+const dayMin = key => sum((data.days[key] || []).map(b => blockMin(key, b)));
+
+function findOpen() {
+  for (const [key, blocks] of Object.entries(data.days)) {
+    const block = blocks.find(b => b.to === null);
+    if (block) return { key, block };
+  }
+  return null;
+}
+
+// Überschneidet [start, end] einen vorhandenen Block (auch vom Vortag über Mitternacht)?
+function overlaps(key, start, end) {
+  const d = dateOf(key);
+  return [-1, 0, 1].some(off => {
+    const k = keyOf(addDays(d, off));
+    return (data.days[k] || []).some(b => {
+      const r = blockRange(k, b);
+      return r && r[0] < end && start < r[1];
+    });
+  });
+}
+
+/* ================= Navigation ================= */
 
 let view = 'day';
-function show(v) {
-  view = v;
-  $$('.tabbar button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.view === v)));
-  $$('.view').forEach(s => { s.hidden = s.id !== 'view-' + v; });
+let currentDay = todayKey();
+let weekStart = monday(new Date());
+
+function show(next) {
+  if (next === 'week' && view !== 'week') weekStart = monday(dateOf(currentDay));
+  view = next;
+  $$('.tabbar button').forEach(b => {
+    if (b.dataset.view === next) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
+  $$('.view').forEach(s => { s.hidden = s.id !== `view-${next}`; });
   window.scrollTo(0, 0);
   render();
 }
+
 $$('.tabbar button').forEach(b => b.addEventListener('click', () => {
-  if (b.dataset.view === 'day' && view === 'day') currentDay = todayKey(); // erneut tippen = zurück zu heute
+  if (b.dataset.view === 'day' && view === 'day') currentDay = todayKey(); // erneut tippen → heute
   show(b.dataset.view);
 }));
 
-/* ---------- Tagesansicht ---------- */
+/* ================= Tag ================= */
 
-let currentDay = todayKey();
-
-$$('[data-day]').forEach(b => b.addEventListener('click', () => {
-  currentDay = keyOf(addDays(dateOf(currentDay), Number(b.dataset.day)));
+$$('[data-day-step]').forEach(b => b.addEventListener('click', () => {
+  currentDay = keyOf(addDays(dateOf(currentDay), Number(b.dataset.dayStep)));
   renderDay();
 }));
-$('#day-today').addEventListener('click', () => { currentDay = todayKey(); renderDay(); });
+el.dayToday.addEventListener('click', () => { currentDay = todayKey(); renderDay(); });
 
 function renderDay() {
-  const k = currentDay, d = dateOf(k), isToday = k === todayKey();
-  $('#day-title').textContent = isToday ? 'Heute' : fmtLong(d);
-  $('.view#view-day .title').setAttribute('title', fmtLong(d));
-  $('#day-today').hidden = isToday;
-  if (isToday) $('#day-title').textContent = 'Heute, ' + d.toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' });
-  $('#day-total').textContent = fmt(dayMin(k));
+  const key = currentDay, isToday = key === todayKey(), d = dateOf(key);
+  el.dayTitle.textContent = isToday ? `Heute, ${dateFmt.today.format(d)}` : dateFmt.long.format(d);
+  el.dayToday.hidden = isToday;
+  el.dayTotal.textContent = fmt(dayMin(key));
 
-  const blocks = data.days[k] || [];
-  $('#day-blocks').innerHTML = blocks.length
+  const blocks = data.days[key] || [];
+  el.dayBlocks.innerHTML = blocks.length
     ? blocks.map((b, i) => `
-      <div class="block${b.to == null ? ' open' : ''}">
-        <span class="range">${b.from} – ${b.to ?? '…'}</span>
-        <span class="dur">${fmt(blockMin(k, b))}</span>
-        <button class="del" data-i="${i}" aria-label="Zeit löschen">✕</button>
+      <div class="block${b.to === null ? ' open' : ''}">
+        <span class="range">${esc(b.from)} – ${b.to === null ? 'läuft' : esc(b.to)}${b.to !== null && b.to <= b.from ? '<small>+1 Tag</small>' : ''}</span>
+        <span class="dur">${fmt(blockMin(key, b))}</span>
+        <button class="del" data-index="${i}" aria-label="Zeit ${esc(b.from)} löschen">✕</button>
       </div>`).join('')
     : '<p class="empty">Noch keine Zeiten erfasst.</p>';
 
-  const open = blocks.some(b => b.to == null);
-  const nowBtn = $('#now-btn');
-  nowBtn.hidden = !isToday;
-  nowBtn.textContent = open ? 'Jetzt ausstempeln' : 'Jetzt einstempeln';
+  const open = findOpen();
+  el.clockBtn.hidden = !isToday && !open;
+  el.clockBtn.textContent = open
+    ? `Ausstempeln (seit ${open.key === todayKey() ? '' : `${WEEKDAYS[weekdayIndex(dateOf(open.key))]} `}${open.block.from})`
+    : 'Jetzt einstempeln';
 }
 
-$('#day-blocks').addEventListener('click', ev => {
+el.dayBlocks.addEventListener('click', ev => {
   const btn = ev.target.closest('.del');
   if (!btn) return;
   const list = data.days[currentDay];
-  const b = list[Number(btn.dataset.i)];
-  if (!confirm(`${b.from} – ${b.to ?? '…'} löschen?`)) return;
-  list.splice(Number(btn.dataset.i), 1);
+  const b = list[Number(btn.dataset.index)];
+  if (!confirm(`${b.from} – ${b.to ?? 'läuft'} löschen?`)) return;
+  list.splice(Number(btn.dataset.index), 1);
   save();
   render();
 });
 
-const addForm = $('#add-form');
-addForm.addEventListener('submit', ev => {
+el.addForm.addEventListener('submit', ev => {
   ev.preventDefault();
-  const from = addForm.from.value, to = addForm.to.value;
-  if (!from || !to || from === to) return;
-  (data.days[currentDay] ||= []).push({ from, to });
-  data.days[currentDay].sort((a, b) => a.from.localeCompare(b.from));
+  const { from, to } = el.addForm;
+  if (!HHMM.test(from.value) || !HHMM.test(to.value) || from.value === to.value) return;
+  const block = { from: from.value, to: to.value };
+  if (block.to < block.from && !confirm(`Endet ${block.to} am Folgetag (über Mitternacht)?`)) return;
+  const [start, end] = blockRange(currentDay, block);
+  if (overlaps(currentDay, start, end) && !confirm('Diese Zeit überschneidet sich mit einem vorhandenen Eintrag. Trotzdem speichern?')) return;
+  addBlock(currentDay, block);
   save();
-  addForm.reset();
+  el.addForm.reset();
   render();
 });
 
-$('#now-btn').addEventListener('click', () => {
-  const k = todayKey();
-  const list = (data.days[k] ||= []);
-  const open = list.find(b => b.to == null);
-  if (open) {
-    open.to = nowHHMM();
-    if (open.to === open.from) list.splice(list.indexOf(open), 1); // < 1 Minute: verwerfen
+el.clockBtn.addEventListener('click', () => {
+  const open = findOpen();
+  if (!open) {
+    addBlock(todayKey(), { from: nowHHMM(), to: null });
   } else {
-    list.push({ from: nowHHMM(), to: null });
-    list.sort((a, b) => a.from.localeCompare(b.from));
+    const minutes = (Date.now() - dateOf(open.key, open.block.from)) / MINUTE;
+    const list = data.days[open.key];
+    if (minutes >= MAX_OPEN_MIN) {
+      if (!confirm(`Der Block seit ${open.block.from} läuft über 24 Stunden – vermutlich vergessen. Löschen? Danach kannst du die Zeit von Hand eintragen.`)) return;
+      list.splice(list.indexOf(open.block), 1);
+    } else if (minutes < 1) {
+      list.splice(list.indexOf(open.block), 1);           // unter einer Minute: verwerfen
+    } else {
+      open.block.to = nowHHMM();
+    }
   }
   save();
   render();
 });
 
-/* ---------- Wochenansicht ---------- */
+/* ================= Woche ================= */
 
-let weekStart = monday(new Date());
-$$('[data-week]').forEach(b => b.addEventListener('click', () => {
-  weekStart = addDays(weekStart, 7 * Number(b.dataset.week));
+$$('[data-week-step]').forEach(b => b.addEventListener('click', () => {
+  weekStart = addDays(weekStart, 7 * Number(b.dataset.weekStep));
   renderWeek();
 }));
 
+const weekKeys = start => WEEKDAYS.map((_, i) => keyOf(addDays(start, i)));
+
 function renderWeek() {
-  $('#week-title').textContent = `KW ${isoWeek(weekStart)}`;
-  $('#week-range').textContent = `${fmtShort(weekStart)} – ${fmtShort(addDays(weekStart, 6))}`;
-  let total = 0;
-  $('#week-days').innerHTML = WEEKDAYS.map((name, i) => {
-    const d = addDays(weekStart, i), k = keyOf(d), m = dayMin(k);
-    total += m;
-    const spans = (data.days[k] || []).map(b => `${b.from}–${b.to ?? '…'}`).join(', ');
-    return `<button class="wday${k === todayKey() ? ' today' : ''}" data-key="${k}">
-      <span class="name">${name}<small>${fmtShort(d)}</small></span>
-      <span class="spans">${spans || '–'}</span>
-      <span class="dur">${m ? fmt(m) : ''}</span>
+  el.weekTitle.textContent = weekLabel(weekStart);
+  el.weekRange.textContent = `${dateFmt.short.format(weekStart)} – ${dateFmt.short.format(addDays(weekStart, 6))}`;
+  const keys = weekKeys(weekStart), mins = keys.map(dayMin);
+  el.weekDays.innerHTML = keys.map((key, i) => {
+    const spans = (data.days[key] || []).map(b => `${b.from}–${b.to ?? 'läuft'}`).join(', ');
+    return `<button class="wday${key === todayKey() ? ' today' : ''}" data-key="${key}">
+      <span class="name">${WEEKDAYS[i]}<small>${dateFmt.short.format(dateOf(key))}</small></span>
+      <span class="spans">${esc(spans) || '–'}</span>
+      <span class="dur">${mins[i] ? fmt(mins[i]) : ''}</span>
     </button>`;
   }).join('');
-  $('#week-total').textContent = fmt(total);
+  el.weekTotal.textContent = fmt(sum(mins));
 }
-$('#week-days').addEventListener('click', ev => {
+
+el.weekDays.addEventListener('click', ev => {
   const b = ev.target.closest('.wday');
   if (!b) return;
   currentDay = b.dataset.key;
   show('day');
 });
 
-/* ---------- Dashboard ---------- */
+/* ================= Dashboard ================= */
 
-let peakRange = 'week';
-$$('[data-peak]').forEach(b => b.addEventListener('click', () => {
-  peakRange = b.dataset.peak;
-  $$('[data-peak]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+let scope = 'week';
+$$('[data-scope]').forEach(b => b.addEventListener('click', () => {
+  scope = b.dataset.scope;
+  $$('[data-scope]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
   renderDash();
 }));
 
-const weekKeys = start => WEEKDAYS.map((_, i) => keyOf(addDays(start, i)));
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-const fmtDate = d => d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
-
 function renderDash() {
-  $('#dash-name').textContent = data.name ? `Hallo, ${data.name}` : '';
-  if (document.activeElement !== nameInput) nameInput.value = data.name;
-  const thisWeek = weekKeys(monday(new Date()));
-  const weekMins = thisWeek.map(dayMin);
-  const weekMin = weekMins.reduce((a, m) => a + m, 0);
-  const worked = weekMins.filter(Boolean).length;
-  $('#dash-week').textContent = fmt(weekMin);
-  $('#dash-week-sub').textContent = `KW ${isoWeek(new Date())} · ${plural(worked, 'Arbeitstag', 'Arbeitstage')}` +
-    (worked ? ` · Ø ${fmt(weekMin / worked)} pro Tag` : '');
+  el.greeting.textContent = data.name ? `Hallo, ${data.name}` : '';
+  if (document.activeElement !== el.userName) el.userName.value = data.name;
 
-  const allKeys = Object.keys(data.days).filter(k => dayMin(k) > 0);
-  renderPeakDays(thisWeek, weekMins, allKeys);
-  renderPeakHours(peakRange === 'week' ? thisWeek : allKeys);
+  const weekKeysNow = weekKeys(monday(new Date()));
+  const weekMins = weekKeysNow.map(dayMin);
+  const weekTotal = sum(weekMins), worked = weekMins.filter(Boolean).length;
+  el.dashWeek.textContent = fmt(weekTotal);
+  el.dashWeekSub.textContent = `${weekLabel(new Date())} · ${plural(worked, 'Arbeitstag', 'Arbeitstage')}` +
+    (worked ? ` · Ø ${fmt(weekTotal / worked)} pro Tag` : '');
+
+  const minsByDay = new Map(Object.keys(data.days).map(k => [k, dayMin(k)]).filter(([, m]) => m > 0));
+  renderPeakDays(weekKeysNow, weekMins, minsByDay);
+  renderPeakHours(scope === 'week' ? weekKeysNow : [...minsByDay.keys()]);
 }
 
-// Peak-Tage: diese Woche = Stunden je Tag; gesamt = Ø je Wochentag + die stärksten Tage
-function renderPeakDays(thisWeek, weekMins, allKeys) {
-  const top = $('#top-days');
+// Peak-Tage: diese Woche = Stunden je Tag; gesamt = Ø je Wochentag + die fünf stärksten Tage
+function renderPeakDays(weekKeysNow, weekMins, minsByDay) {
   let values, summary;
-  if (peakRange === 'week') {
+  if (scope === 'week') {
     values = weekMins;
     const i = values.indexOf(Math.max(...values));
-    summary = values[i] ? `Stärkster Tag: ${fmtDate(dateOf(thisWeek[i]))} mit ${fmt(values[i])}` : 'Diese Woche noch keine Zeiten.';
-    top.hidden = true;
+    summary = values[i] ? `Stärkster Tag: ${dateFmt.full.format(dateOf(weekKeysNow[i]))} mit ${fmt(values[i])}` : 'Diese Woche noch keine Zeiten.';
+    el.topDays.hidden = true;
   } else {
-    const sum = Array(7).fill(0), count = Array(7).fill(0);
-    for (const k of allKeys) { const wd = (dateOf(k).getDay() + 6) % 7; sum[wd] += dayMin(k); count[wd]++; }
-    values = sum.map((s, i) => count[i] ? s / count[i] : 0);
-    const best = [...allKeys].sort((a, b) => dayMin(b) - dayMin(a)).slice(0, 5);
-    summary = allKeys.length ? `Ø Arbeitszeit je Wochentag · ${plural(allKeys.length, 'Arbeitstag', 'Arbeitstage')}` : 'Noch keine Daten.';
-    top.innerHTML = best.map(k => `<li><span>${fmtDate(dateOf(k))}</span><b>${fmt(dayMin(k))}</b></li>`).join('');
-    top.hidden = !best.length;
+    const total = Array(7).fill(0), count = Array(7).fill(0);
+    for (const [k, m] of minsByDay) { const wd = weekdayIndex(dateOf(k)); total[wd] += m; count[wd]++; }
+    values = total.map((t, i) => (count[i] ? t / count[i] : 0));
+    summary = minsByDay.size ? `Ø je Wochentag · ${plural(minsByDay.size, 'Arbeitstag', 'Arbeitstage')} erfasst` : 'Noch keine Daten.';
+    const best = [...minsByDay].sort((a, b) => b[1] - a[1]).slice(0, 5);
+    el.topDays.innerHTML = best.map(([k, m]) => `<li><span>${dateFmt.full.format(dateOf(k))}</span><b>${fmt(m)}</b></li>`).join('');
+    el.topDays.hidden = !best.length;
   }
-  $('#days-summary').textContent = summary;
-  renderBars($('#days-chart'), values, {
+  el.daysSummary.textContent = summary;
+  renderBars(el.daysChart, values, {
     label: i => WEEKDAYS[i],
-    tip: i => peakRange === 'week' ? `${fmtDate(dateOf(thisWeek[i]))} · ${fmt(values[i])}` : `${WEEKDAYS[i]} · Ø ${fmt(values[i])}`,
+    tip: i => (scope === 'week' ? `${dateFmt.full.format(dateOf(weekKeysNow[i]))} · ${fmt(values[i])}` : `${WEEKDAYS[i]} · Ø ${fmt(values[i])}`),
     aria: 'Arbeitsstunden je Wochentag',
   });
 }
 
-// Peak-Uhrzeiten: Minuten je Stunde des Tages (0–23)
+// Peak-Uhrzeiten: gearbeitete Minuten je Stunde des Tages (0–23)
 function renderPeakHours(keys) {
   const hours = Array(24).fill(0);
   for (const k of keys) for (const b of data.days[k] || []) {
-    const sp = span(k, b);
-    if (sp) for (let m = sp[0]; m < sp[1]; m++) hours[Math.floor(m / 60) % 24]++;
+    const r = blockRange(k, b);
+    if (!r) continue;
+    for (let t = r[0]; t < r[1];) {
+      const next = new Date(t); next.setHours(t.getHours() + 1, 0, 0, 0);
+      const end = next < r[1] ? next : r[1];
+      hours[t.getHours()] += (end - t) / MINUTE;
+      t = end;
+    }
   }
   const h = hours.indexOf(Math.max(...hours));
-  $('#hours-summary').textContent = hours[h] ? `Am meisten gearbeitet zwischen ${h}:00 und ${h + 1}:00 Uhr` : 'Noch keine Daten.';
-  renderBars($('#hours-chart'), hours, {
+  el.hoursSummary.textContent = hours[h] ? `Am meisten gearbeitet zwischen ${h}:00 und ${h + 1}:00 Uhr` : 'Noch keine Daten.';
+  renderBars(el.hoursChart, hours, {
     label: i => (i % 3 ? '' : String(i)),
     tip: i => `${i}:00–${i + 1}:00 Uhr · ${fmt(hours[i])}`,
     aria: 'Arbeitsstunden je Uhrzeit',
   });
 }
 
-// Balkendiagramm (eine Reihe, Werte in Minuten). Höchster Balken wird hervorgehoben und beschriftet.
-function renderBars(el, values, { label, tip, aria }) {
-  const W = 360, H = 170, L = 26, R = 4, T = 16, B = 18;
-  const ih = H - T - B, band = (W - L - R) / values.length, bw = Math.min(28, band * 0.7);
-  const peak = Math.max(...values), peakI = values.indexOf(peak);
-  const maxH = Math.max(1, peak / 60);
-  const step = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find(s => maxH / s <= 4) ?? 1000;
-  const yMax = Math.ceil(maxH / step) * step;
-  const y = min => T + ih - (min / 60 / yMax) * ih;
-  const cx = i => L + band * i + band / 2;
+// Balkendiagramm einer Reihe (Werte in Minuten); der höchste Balken wird hervorgehoben und beschriftet.
+function renderBars(container, values, { label, tip, aria }) {
+  const W = 360, HEIGHT = 170, LEFT = 26, RIGHT = 4, TOP = 16, BOTTOM = 18;
+  const plotH = HEIGHT - TOP - BOTTOM, band = (W - LEFT - RIGHT) / values.length, bw = Math.min(28, band * 0.7);
+  const peak = Math.max(...values), peakIndex = values.indexOf(peak);
+  const maxHours = Math.max(1, peak / 60);
+  const step = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find(s => maxHours / s <= 4) ?? 1000;
+  const yMax = Math.ceil(maxHours / step) * step;
+  const y = min => TOP + plotH - (min / 60 / yMax) * plotH;
+  const cx = i => LEFT + band * i + band / 2;
 
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${aria}">`;
+  let svg = `<svg viewBox="0 0 ${W} ${HEIGHT}" role="img" aria-label="${aria}">`;
   for (let v = 0; v <= yMax + 1e-9; v += step) {
     const yy = y(v * 60);
-    s += `<line class="${v ? 'gridline' : 'baseline'}" x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}"/>` +
-         `<text x="${L - 4}" y="${yy + 3}" text-anchor="end">${v.toLocaleString('de-DE')}</text>`;
+    svg += `<line class="${v ? 'gridline' : 'baseline'}" x1="${LEFT}" x2="${W - RIGHT}" y1="${yy}" y2="${yy}"/>` +
+           `<text x="${LEFT - 4}" y="${yy + 3}" text-anchor="end">${v.toLocaleString('de-DE')}</text>`;
   }
   values.forEach((m, i) => {
-    s += `<g data-i="${i}"><rect class="hit" x="${L + band * i}" y="${T}" width="${band}" height="${ih}"/>`;
+    svg += `<g data-index="${i}"><title>${esc(tip(i))}</title><rect class="hit" x="${LEFT + band * i}" y="${TOP}" width="${band}" height="${plotH}"/>`;
     if (m) {
       const x = cx(i) - bw / 2, top = y(m), r = Math.min(3, y(0) - top, bw / 2);
-      s += `<path class="bar${i === peakI ? ' peak' : ''}" d="M${x},${y(0)}V${top + r}Q${x},${top} ${x + r},${top}H${x + bw - r}Q${x + bw},${top} ${x + bw},${top + r}V${y(0)}Z"/>`;
+      svg += `<path class="bar${i === peakIndex ? ' peak' : ''}" d="M${x},${y(0)}V${top + r}Q${x},${top} ${x + r},${top}H${x + bw - r}Q${x + bw},${top} ${x + bw},${top + r}V${y(0)}Z"/>`;
     }
-    s += `</g><text x="${cx(i)}" y="${H - 5}" text-anchor="middle">${label(i)}</text>`;
+    svg += `</g><text x="${cx(i)}" y="${HEIGHT - 5}" text-anchor="middle">${label(i)}</text>`;
   });
-  if (peak) s += `<text class="peak-label" x="${cx(peakI)}" y="${y(peak) - 4}" text-anchor="middle">${fmt(peak).replace(' h', '')}</text>`;
-  el.innerHTML = s + '</svg>';
+  if (peak) svg += `<text class="peak-label" x="${cx(peakIndex)}" y="${y(peak) - 4}" text-anchor="middle">${fmt(peak).replace(' h', '')}</text>`;
+  container.innerHTML = `${svg}</svg>`;
 
-  const tt = $('#tooltip');
-  const show = (ev, i) => {
+  const showTip = (ev, i) => {
+    const tt = el.tooltip;
     tt.textContent = tip(i);
     tt.hidden = false;
     const r = tt.getBoundingClientRect();
     tt.style.left = `${Math.max(8, Math.min(innerWidth - r.width - 8, ev.clientX - r.width / 2))}px`;
     tt.style.top = `${Math.max(8, ev.clientY - r.height - 16)}px`;
   };
-  $$('g[data-i]', el).forEach(g => {
-    const i = Number(g.dataset.i);
-    g.addEventListener('pointerdown', ev => show(ev, i));
-    g.addEventListener('pointermove', ev => show(ev, i));
-    g.addEventListener('pointerleave', () => { tt.hidden = true; });
+  $$('g[data-index]', container).forEach(g => {
+    const i = Number(g.dataset.index);
+    g.addEventListener('pointerdown', ev => showTip(ev, i));
+    g.addEventListener('pointermove', ev => showTip(ev, i));
+    g.addEventListener('pointerleave', hideTip);
   });
 }
-document.addEventListener('pointerdown', ev => { if (!ev.target.closest('.chart')) $('#tooltip').hidden = true; });
+const hideTip = () => { el.tooltip.hidden = true; };
+document.addEventListener('pointerdown', ev => { if (!ev.target.closest('.chart')) hideTip(); });
 
-/* ---------- Profil ---------- */
+/* ================= Profil & Backup ================= */
 
-const nameInput = $('#user-name');
-nameInput.addEventListener('change', () => {
-  data.name = nameInput.value.trim();
+el.userName.addEventListener('change', () => {
+  data.name = sanitize({ name: el.userName.value }).name;
   save();
   render();
 });
-nameInput.addEventListener('keydown', ev => { if (ev.key === 'Enter') nameInput.blur(); });
+el.userName.addEventListener('keydown', ev => { if (ev.key === 'Enter') el.userName.blur(); });
 
-/* ---------- Backup ---------- */
-
-$('#export').addEventListener('click', () => {
-  // iPhone: Teilen-Menü (in Dateien sichern, AirDrop …); sonst normaler Download
+$('#backup-save').addEventListener('click', () => {
   shareOrDownload(new File([JSON.stringify(data, null, 2)], `ninjatimetable-${todayKey()}.json`, { type: 'application/json' }));
 });
 
-$('#import').addEventListener('change', async ev => {
-  const f = ev.target.files[0];
+$('#backup-load').addEventListener('change', async ev => {
+  const file = ev.target.files[0];
   ev.target.value = '';
-  if (!f) return;
+  if (!file) return;
   try {
-    const d = JSON.parse(await f.text());
-    if (!d || typeof d.days !== 'object') throw new Error('Keine gültige Backup-Datei');
-    if (!confirm('Backup laden? Die aktuellen Daten werden ersetzt.')) return;
-    data = { name: typeof d.name === 'string' ? d.name : '', days: d.days };
+    const raw = JSON.parse(await file.text());
+    if (!raw || typeof raw.days !== 'object' || raw.days === null || Array.isArray(raw.days)) throw new Error('Keine gültige Backup-Datei');
+    const next = sanitize(raw);
+    if (!confirm(`Backup mit ${plural(Object.keys(next.days).length, 'Tag', 'Tagen')} laden? Die aktuellen Daten werden ersetzt.`)) return;
+    data = next;
     save();
     render();
   } catch (e) {
@@ -332,200 +425,221 @@ $('#import').addEventListener('change', async ev => {
   }
 });
 
-/* ---------- Excel-Export (.xlsx, ohne Bibliothek) ---------- */
-
-const xd = $('#xlsx-dialog'), xf = $('#xlsx-form');
-let xmode = 'month';
-
-function isoWeekMonday(year, w) {
-  const jan4 = new Date(year, 0, 4);
-  return addDays(monday(jan4), (w - 1) * 7);
-}
-function xRange() {
-  if (xmode === 'month') {
-    if (!xf.month.value) return null;
-    const [y, m] = xf.month.value.split('-').map(Number);
-    const a = new Date(y, m - 1, 1), b = new Date(y, m, 1);
-    return { a, b, label: a.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' }), file: xf.month.value };
-  }
-  const y = Number(xf.year.value), f = Number(xf.kwFrom.value), t = Number(xf.kwTo.value);
-  if (!y || !f || !t || f < 1 || t > 53 || t < f) return null;
-  const a = isoWeekMonday(y, f), b = addDays(isoWeekMonday(y, t), 7);
-  const label = f === t ? `KW ${f}/${y}` : `KW ${f}–${t}/${y}`;
-  return { a, b, label, file: `${y}-KW${pad(f)}${f === t ? '' : '-' + pad(t)}` };
-}
-function xInfo() {
-  const r = xRange();
-  $('#x-info').textContent = r ? `${fmtShort(r.a)}.${r.a.getFullYear()} – ${fmtShort(addDays(r.b, -1))}.${addDays(r.b, -1).getFullYear()}` : 'Bitte Zeitraum angeben.';
-}
-function setXmode(m) {
-  xmode = m;
-  $$('[data-xmode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.xmode === m)));
-  $('#x-month').hidden = m !== 'month';
-  $('#x-weeks').hidden = m !== 'weeks';
-  xInfo();
-}
-$$('[data-xmode]').forEach(b => b.addEventListener('click', () => setXmode(b.dataset.xmode)));
-xf.addEventListener('input', xInfo);
-
-$('#xlsx-open').addEventListener('click', () => {
-  const n = new Date(), kw = isoWeek(n);
-  xf.month.value = `${n.getFullYear()}-${pad(n.getMonth() + 1)}`;
-  xf.year.value = n.getFullYear();
-  xf.kwFrom.value = xf.kwTo.value = kw;
-  xd.returnValue = '';
-  setXmode(xmode);
-  xd.showModal();
-});
-
-xf.addEventListener('submit', ev => {
-  if (ev.submitter?.value !== 'ok') return;
-  const r = xRange();
-  if (!r) { ev.preventDefault(); xInfo(); return; }
-  exportXlsx(r);
-});
-
-function exportXlsx(r) {
-  const H = 1, NUM = 2, BOLDNUM = 3; // Style-Indizes
-  const detail = [[['Datum', H], ['Tag', H], ['KW', H], ['Von', H], ['Bis', H], ['Stunden', H]]];
-  const days = [[['Datum', H], ['Tag', H], ['KW', H], ['Stunden', H]]];
-  const weeks = new Map();
-  let total = 0;
-  for (let d = new Date(r.a); d < r.b; d = addDays(d, 1)) {
-    const k = keyOf(d), kw = isoWeek(d), wd = WEEKDAYS[(d.getDay() + 6) % 7];
-    const date = d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
-    const m = dayMin(k);
-    for (const b of data.days[k] || []) {
-      detail.push([date, wd, kw, b.from, b.to ?? '', [blockMin(k, b) / 60, NUM]]);
-    }
-    days.push([date, wd, kw, [m / 60, NUM]]);
-    weeks.set(kw, (weeks.get(kw) || 0) + m);
-    total += m;
-  }
-  days.push([]);
-  for (const [kw, m] of weeks) days.push([`Summe KW ${kw}`, '', '', [m / 60, NUM]]);
-  days.push([['Gesamt', H], '', '', [total / 60, BOLDNUM]]);
-  detail.push([], [['Gesamt', H], '', '', '', '', [total / 60, BOLDNUM]]);
-
-  const blob = buildXlsx([
-    { name: 'Übersicht', rows: [[[`Arbeitszeit ${r.label}`, H]], ...(data.name ? [[`Name: ${data.name}`]] : []), [], ...days], cols: [16, 6, 6, 10] },
-    { name: 'Zeiten', rows: detail, cols: [12, 6, 6, 8, 8, 10] },
-  ]);
-  shareOrDownload(new File([blob], `Arbeitszeit-${r.file}.xlsx`,
-    { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-}
-
+// iPhone: Teilen-Menü (in Dateien sichern, AirDrop …); sonst normaler Download
 async function shareOrDownload(file) {
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: file.name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: file.name }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(file);
   a.download = file.name;
-  document.body.appendChild(a);
+  document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-// Zelle: Wert oder [Wert, Style]. Zahlen -> Zahl, alles andere -> Text.
+/* ================= Excel-Export ================= */
+
+let exportMode = 'month';
+const ef = el.exportForm;
+
+function exportRange() {
+  if (exportMode === 'month') {
+    const [y, m] = (ef.month.value || '').split('-').map(Number);
+    if (!y || !m) return null;
+    const start = new Date(y, m - 1, 1);
+    return { start, end: new Date(y, m, 1), label: dateFmt.month.format(start), file: ef.month.value };
+  }
+  const fy = Number(ef.fromYear.value), fw = Number(ef.fromWeek.value);
+  const ty = Number(ef.toYear.value), tw = Number(ef.toWeek.value);
+  const valid = (y, w) => Number.isInteger(y) && y >= 2000 && y <= 2100 && Number.isInteger(w) && w >= 1 && w <= weeksInYear(y);
+  if (!valid(fy, fw) || !valid(ty, tw)) return null;
+  const start = isoWeekMonday(fy, fw), end = addDays(isoWeekMonday(ty, tw), 7);
+  if (end <= start) return null;
+  const same = fy === ty && fw === tw;
+  return {
+    start, end,
+    label: same ? `KW ${fw}/${fy}` : `KW ${fw}/${fy} – KW ${tw}/${ty}`,
+    file: same ? `${fy}-KW${pad(fw)}` : `${fy}-KW${pad(fw)}_${ty}-KW${pad(tw)}`,
+  };
+}
+
+function updateExportInfo() {
+  const r = exportRange();
+  el.exportInfo.textContent = r
+    ? `${dateFmt.date.format(r.start)} – ${dateFmt.date.format(addDays(r.end, -1))}`
+    : 'Bitte einen gültigen Zeitraum angeben.';
+}
+
+function setExportMode(mode) {
+  exportMode = mode;
+  $$('[data-export-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.exportMode === mode)));
+  $('#export-month').hidden = mode !== 'month';
+  $('#export-weeks').hidden = mode !== 'weeks';
+  updateExportInfo();
+}
+
+$$('[data-export-mode]').forEach(b => b.addEventListener('click', () => setExportMode(b.dataset.exportMode)));
+ef.addEventListener('input', updateExportInfo);
+$('#export-cancel').addEventListener('click', () => el.exportDialog.close());
+
+$('#export-open').addEventListener('click', () => {
+  const now = new Date();
+  ef.month.value = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
+  ef.fromYear.value = ef.toYear.value = isoYear(now);
+  ef.fromWeek.value = ef.toWeek.value = isoWeek(now);
+  setExportMode(exportMode);
+  el.exportDialog.showModal();
+});
+
+ef.addEventListener('submit', ev => {
+  const range = exportRange();
+  if (!range) { ev.preventDefault(); updateExportInfo(); return; }
+  exportXlsx(range);
+});
+
+// Zellen-Stile (Index in cellXfs, siehe buildXlsx)
+const XS = { bold: 1, hours: 2, hoursBold: 3, date: 4, time: 5 };
+const excelDate = d => (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / 864e5;
+const excelTime = hhmm => { const [h, m] = hhmm.split(':').map(Number); return (h * 60 + m) / 1440; };
+const hoursOf = min => Math.round(min / 60 * 1e4) / 1e4;
+
+function exportXlsx({ start, end, label, file }) {
+  const header = cols => cols.map(v => ({ v, s: XS.bold }));
+  const zeiten = [header(['Datum', 'Tag', 'KW', 'Von', 'Bis', 'Stunden'])];
+  const tage = [header(['Datum', 'Tag', 'KW', 'Stunden'])];
+  const weeks = new Map();
+
+  for (let d = new Date(start); d < end; d = addDays(d, 1)) {
+    const key = keyOf(d), wd = WEEKDAYS[weekdayIndex(d)], kw = isoWeek(d), min = dayMin(key);
+    for (const b of data.days[key] || []) {
+      zeiten.push([{ v: excelDate(d), s: XS.date }, wd, kw, { v: excelTime(b.from), s: XS.time },
+        b.to === null ? 'läuft' : { v: excelTime(b.to), s: XS.time }, { v: hoursOf(blockMin(key, b)), s: XS.hours }]);
+    }
+    tage.push([{ v: excelDate(d), s: XS.date }, wd, kw, { v: hoursOf(min), s: XS.hours }]);
+    const wk = weekLabel(d), w = weeks.get(wk) || { min: 0, days: 0 };
+    weeks.set(wk, { min: w.min + min, days: w.days + 1 });
+  }
+  zeiten.push([], [{ v: 'Gesamt', s: XS.bold }, '', '', '', '', { f: `SUM(F2:F${zeiten.length})`, s: XS.hoursBold }]);
+
+  const intro = [[{ v: `Arbeitszeit ${label}`, s: XS.bold }], ...(data.name ? [[`Name: ${data.name}`]] : []), []];
+  const first = intro.length + 2, last = intro.length + tage.length;   // Excel-Zeilen der Tageswerte
+  const uebersicht = [...intro, ...tage, [],
+    ...[...weeks].map(([wk, w]) => [`Summe ${wk}${w.days < 7 ? ' (anteilig)' : ''}`, '', '', { v: hoursOf(w.min), s: XS.hours }]),
+    [{ v: 'Gesamt', s: XS.bold }, '', '', { f: `SUM(D${first}:D${last})`, s: XS.hoursBold }]];
+
+  const blob = buildXlsx([
+    { name: 'Übersicht', rows: uebersicht, widths: [22, 6, 6, 10] },
+    { name: 'Zeiten', rows: zeiten, widths: [12, 6, 6, 8, 8, 10] },
+  ]);
+  shareOrDownload(new File([blob], `Arbeitszeit-${file}.xlsx`, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+}
+
+// Zelle: Text | Zahl | { v, s } | { f: Formel, s }. Leere Zellen werden ausgelassen.
 function buildXlsx(sheets) {
-  const x = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const col = i => String.fromCharCode(65 + i);
-  const sheetXml = ({ rows, cols }) =>
-    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
-    `<cols>${cols.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>` +
-    rows.map((row, ri) => `<row r="${ri + 1}">` + row.map((c, ci) => {
-      const [v, st] = Array.isArray(c) ? c : [c, 0];
-      const ref = col(ci) + (ri + 1), s = st ? ` s="${st}"` : '';
-      if (v === '' || v == null) return '';
-      return typeof v === 'number'
-        ? `<c r="${ref}"${s}><v>${Math.round(v * 100) / 100}</v></c>`
-        : `<c r="${ref}"${s} t="inlineStr"><is><t>${x(v)}</t></is></c>`;
-    }).join('') + '</row>').join('') +
+  const xml = s => String(s).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const NS = 'http://schemas.openxmlformats.org';
+  const cell = (c, ref) => {
+    const { v, s, f } = c !== null && typeof c === 'object' ? c : { v: c };
+    const st = s ? ` s="${s}"` : '';
+    if (f) return `<c r="${ref}"${st}><f>${f}</f></c>`;
+    if (v === '' || v === undefined) return '';
+    return typeof v === 'number' ? `<c r="${ref}"${st}><v>${v}</v></c>` : `<c r="${ref}"${st} t="inlineStr"><is><t>${xml(v)}</t></is></c>`;
+  };
+  const sheetXml = ({ rows, widths }) => `${head}<worksheet xmlns="${NS}/spreadsheetml/2006/main">` +
+    `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>` +
+    rows.map((row, r) => `<row r="${r + 1}">${row.map((c, i) => cell(c, String.fromCharCode(65 + i) + (r + 1))).join('')}</row>`).join('') +
     '</sheetData></worksheet>';
+  const rel = (id, type, target) => `<Relationship Id="${id}" Type="${NS}/officeDocument/2006/relationships/${type}" Target="${target}"/>`;
 
   const files = {
-    '[Content_Types].xml': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+    '[Content_Types].xml': `${head}<Types xmlns="${NS}/package/2006/content-types">` +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
       sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') + '</Types>',
-    '_rels/.rels': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
-    'xl/workbook.xml': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' +
-      sheets.map((s, i) => `<sheet name="${x(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('') + '</sheets></workbook>',
-    'xl/_rels/workbook.xml.rels': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-      sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('') +
-      `<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
-    'xl/styles.xml': '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '_rels/.rels': `${head}<Relationships xmlns="${NS}/package/2006/relationships">${rel('rId1', 'officeDocument', 'xl/workbook.xml')}</Relationships>`,
+    'xl/workbook.xml': `${head}<workbook xmlns="${NS}/spreadsheetml/2006/main" xmlns:r="${NS}/officeDocument/2006/relationships"><sheets>` +
+      sheets.map((s, i) => `<sheet name="${xml(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('') + '</sheets><calcPr fullCalcOnLoad="1"/></workbook>',
+    'xl/_rels/workbook.xml.rels': `${head}<Relationships xmlns="${NS}/package/2006/relationships">` +
+      sheets.map((_, i) => rel(`rId${i + 1}`, 'worksheet', `worksheets/sheet${i + 1}.xml`)).join('') +
+      rel(`rId${sheets.length + 1}`, 'styles', 'styles.xml') + '</Relationships>',
+    // cellXfs: 0 Standard · 1 fett · 2 Stunden 0,00 · 3 Stunden fett · 4 Datum · 5 Uhrzeit h:mm
+    'xl/styles.xml': `${head}<styleSheet xmlns="${NS}/spreadsheetml/2006/main">` +
       '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>' +
       '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
       '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
-      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-      '<cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
-      '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
-      '<xf numFmtId="2" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
-      '<xf numFmtId="2" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/></cellXfs>' +
-      '</styleSheet>',
+      '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6">' +
+      [[0, 0], [0, 1], [2, 0], [2, 1], [14, 0], [20, 0]].map(([num, font]) =>
+        `<xf numFmtId="${num}" fontId="${font}" fillId="0" borderId="0" xfId="0"${num ? ' applyNumberFormat="1"' : ''}${font ? ' applyFont="1"' : ''}/>`).join('') +
+      '</cellXfs></styleSheet>',
   };
   sheets.forEach((s, i) => { files[`xl/worksheets/sheet${i + 1}.xml`] = sheetXml(s); });
   return zipStore(files);
 }
 
-// Minimaler ZIP-Writer (unkomprimiert) – reicht für .xlsx
-const CRC_TABLE = (() => {
-  const t = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
-  return t;
-})();
-const crc32 = buf => { let c = 0xFFFFFFFF; for (const b of buf) c = CRC_TABLE[(c ^ b) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+// Minimaler ZIP-Writer (Methode „stored“, unkomprimiert) – genügt für .xlsx
+const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+const crc32 = bytes => { let c = 0xFFFFFFFF; for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
 
 function zipStore(files) {
-  const enc = new TextEncoder(), parts = [], central = [];
+  const enc = new TextEncoder(), DOS_DATE = 0x0021; // 01.01.1980
+  const local = [], central = [];
   let offset = 0;
   for (const [name, text] of Object.entries(files)) {
-    const nm = enc.encode(name), body = enc.encode(text), crc = crc32(body);
-    const local = new DataView(new ArrayBuffer(30));
-    local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true); local.setUint16(6, 0x0800, true);
-    local.setUint32(14, crc, true); local.setUint32(18, body.length, true); local.setUint32(22, body.length, true);
-    local.setUint16(26, nm.length, true);
-    parts.push(local, nm, body);
-    const c = new DataView(new ArrayBuffer(46));
-    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true);
-    c.setUint32(16, crc, true); c.setUint32(20, body.length, true); c.setUint32(24, body.length, true);
-    c.setUint16(28, nm.length, true); c.setUint32(42, offset, true);
-    central.push(c, nm);
-    offset += 30 + nm.length + body.length;
+    const nameBytes = enc.encode(name), body = enc.encode(text), crc = crc32(body);
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
+    lh.setUint16(12, DOS_DATE, true); lh.setUint32(14, crc, true);
+    lh.setUint32(18, body.length, true); lh.setUint32(22, body.length, true); lh.setUint16(26, nameBytes.length, true);
+    local.push(lh, nameBytes, body);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+    ch.setUint16(14, DOS_DATE, true); ch.setUint32(16, crc, true);
+    ch.setUint32(20, body.length, true); ch.setUint32(24, body.length, true); ch.setUint16(28, nameBytes.length, true);
+    ch.setUint32(42, offset, true);
+    central.push(ch, nameBytes);
+    offset += 30 + nameBytes.length + body.length;
   }
-  const size = central.reduce((a, p) => a + p.byteLength, 0);
+  const count = central.length / 2, size = sum(central.map(p => p.byteLength));
   const end = new DataView(new ArrayBuffer(22));
-  end.setUint32(0, 0x06054b50, true); end.setUint16(8, central.length / 2, true); end.setUint16(10, central.length / 2, true);
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, count, true); end.setUint16(10, count, true);
   end.setUint32(12, size, true); end.setUint32(16, offset, true);
-  return new Blob([...parts, ...central, end]);
+  return new Blob([...local, ...central, end]);
 }
 
-/* ---------- Render ---------- */
+/* ================= Render & Lebenszyklus ================= */
 
 function render() {
+  hideTip();
   if (view === 'day') renderDay();
-  if (view === 'week') renderWeek();
-  if (view === 'dash') renderDash();
+  else if (view === 'week') renderWeek();
+  else renderDash();
 }
 
-// Wenn die App aus dem Hintergrund zurückkommt: neu zeichnen, ggf. auf den neuen Tag springen
+// Zurück aus dem Hintergrund / neuer Tag: auf heute springen, wenn man vorher „heute“ angesehen hat
 let lastToday = todayKey();
 function refresh() {
-  if (todayKey() !== lastToday) {
-    if (currentDay === lastToday) currentDay = todayKey();
-    weekStart = monday(new Date());
-    lastToday = todayKey();
+  const today = todayKey();
+  if (today !== lastToday) {
+    if (currentDay === lastToday) currentDay = today;
+    lastToday = today;
   }
-  render();
+  if (!el.exportDialog.open) render();
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
-addEventListener('pageshow', refresh); // Safari bfcache
-setInterval(() => { if (!document.hidden) refresh(); }, 30000);
-addEventListener('storage', e => { if (e.key === KEY) { data = load(); render(); } });
+addEventListener('pageshow', refresh);                               // Safari: Rückkehr aus dem bfcache
+setInterval(() => { if (!document.hidden && findOpen()) refresh(); }, 30_000);
+addEventListener('storage', e => { if (e.key === STORAGE_KEY) { data = load(); render(); } });
 
-// Safari darf Speicher von Webseiten nach 7 Tagen Nichtnutzung löschen – um dauerhaften Speicher bitten
+// Safari darf Website-Daten nach längerer Nichtnutzung löschen – um dauerhaften Speicher bitten
 navigator.storage?.persist?.().catch(() => {});
 
 render();

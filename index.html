@@ -22,51 +22,53 @@
 <body>
   <main>
     <!-- ============ Tag ============ -->
-    <section id="view-day" class="view">
+    <section id="view-day" class="view" aria-labelledby="day-title">
       <header class="head">
-        <button class="nav" data-day="-1" aria-label="Vorheriger Tag">‹</button>
+        <button class="nav" data-day-step="-1" aria-label="Vorheriger Tag">‹</button>
         <div class="title">
           <h1 id="day-title"></h1>
           <button id="day-today" class="link" hidden>Zu heute</button>
         </div>
-        <button class="nav" data-day="1" aria-label="Nächster Tag">›</button>
+        <button class="nav" data-day-step="1" aria-label="Nächster Tag">›</button>
       </header>
 
       <div class="card total">
         <span class="muted">Gearbeitet</span>
-        <strong id="day-total" class="big">0:00 h</strong>
+        <strong id="day-total" class="big" aria-live="polite">0:00 h</strong>
       </div>
 
       <div id="day-blocks"></div>
 
       <form id="add-form" class="card add" autocomplete="off">
-        <label>Von <input type="time" name="from" required></label>
-        <label>Bis <input type="time" name="to" required></label>
+        <label class="stack">Von <input class="input" type="time" name="from" required></label>
+        <label class="stack">Bis <input class="input" type="time" name="to" required></label>
         <button type="submit" class="primary">Hinzufügen</button>
       </form>
-      <button id="now-btn" class="secondary wide">Jetzt einstempeln</button>
+      <button id="clock-btn" class="secondary wide"></button>
     </section>
 
     <!-- ============ Woche ============ -->
-    <section id="view-week" class="view" hidden>
+    <section id="view-week" class="view" aria-labelledby="week-title" hidden>
       <header class="head">
-        <button class="nav" data-week="-1" aria-label="Vorherige Woche">‹</button>
+        <button class="nav" data-week-step="-1" aria-label="Vorherige Woche">‹</button>
         <div class="title">
           <h1 id="week-title"></h1>
           <span id="week-range" class="muted small"></span>
         </div>
-        <button class="nav" data-week="1" aria-label="Nächste Woche">›</button>
+        <button class="nav" data-week-step="1" aria-label="Nächste Woche">›</button>
       </header>
       <div id="week-days"></div>
       <div class="card total">
         <span class="muted">Summe Woche</span>
-        <strong id="week-total" class="big">0:00 h</strong>
+        <strong id="week-total" class="big" aria-live="polite">0:00 h</strong>
       </div>
     </section>
 
     <!-- ============ Dashboard ============ -->
-    <section id="view-dash" class="view" hidden>
-      <header class="head"><div class="title"><h1>Dashboard</h1><span id="dash-name" class="muted small"></span></div></header>
+    <section id="view-dash" class="view" aria-labelledby="dash-title" hidden>
+      <header class="head">
+        <div class="title"><h1 id="dash-title">Dashboard</h1><span id="dash-greeting" class="muted small"></span></div>
+      </header>
 
       <div class="card hero">
         <span class="muted">Diese Woche bisher</span>
@@ -74,16 +76,16 @@
         <span id="dash-week-sub" class="muted small"></span>
       </div>
 
-      <div class="seg wide-seg" role="group" aria-label="Zeitraum der Diagramme">
-        <button data-peak="week" aria-pressed="true">Diese Woche</button>
-        <button data-peak="all" aria-pressed="false">Gesamt</button>
+      <div class="seg" role="group" aria-label="Zeitraum der Diagramme">
+        <button data-scope="week" aria-pressed="true">Diese Woche</button>
+        <button data-scope="all" aria-pressed="false">Gesamt</button>
       </div>
 
       <div class="card">
         <h2>Peak-Tage</h2>
         <p id="days-summary" class="muted small"></p>
         <div id="days-chart" class="chart"></div>
-        <ol id="top-days" class="top-days" hidden></ol>
+        <ol id="top-days" class="top-days" aria-label="Die stärksten Tage" hidden></ol>
       </div>
 
       <div class="card">
@@ -94,46 +96,47 @@
 
       <div class="card">
         <h2>Profil</h2>
-        <label class="field">Name <input id="user-name" type="text" autocomplete="name" placeholder="Dein Name" enterkeyhint="done"></label>
+        <label class="stack">Name <input id="user-name" class="input" type="text" autocomplete="name" placeholder="Dein Name" enterkeyhint="done" maxlength="80"></label>
       </div>
 
       <div class="card">
         <h2>Daten</h2>
-        <p class="muted small">Alles wird nur auf diesem Gerät gespeichert. Ab und zu ein Backup machen.</p>
+        <p class="muted small">Alles wird nur auf diesem Gerät gespeichert. Mach regelmäßig ein Backup.</p>
         <div class="row">
-          <button id="xlsx-open" class="primary">Excel-Export</button>
-          <button id="export" class="secondary">Backup speichern</button>
-          <label class="secondary filebtn">Backup laden<input type="file" id="import" accept="application/json,.json"></label>
+          <button id="export-open" class="primary">Excel-Export</button>
+          <button id="backup-save" class="secondary">Backup speichern</button>
+          <label class="secondary filebtn">Backup laden<input type="file" id="backup-load" accept="application/json,.json"></label>
         </div>
       </div>
     </section>
   </main>
 
-  <nav class="tabbar" role="tablist">
-    <button role="tab" data-view="day" aria-selected="true"><span class="ico">◷</span>Heute</button>
-    <button role="tab" data-view="week" aria-selected="false"><span class="ico">▦</span>Woche</button>
-    <button role="tab" data-view="dash" aria-selected="false"><span class="ico">▤</span>Dashboard</button>
+  <nav class="tabbar" aria-label="Ansichten">
+    <button data-view="day" aria-current="page"><span class="ico" aria-hidden="true">◷</span>Heute</button>
+    <button data-view="week"><span class="ico" aria-hidden="true">▦</span>Woche</button>
+    <button data-view="dash"><span class="ico" aria-hidden="true">▤</span>Dashboard</button>
   </nav>
 
-  <dialog id="xlsx-dialog">
-    <form method="dialog" id="xlsx-form">
-      <h2>Excel-Export</h2>
-      <div class="seg wide-seg" role="group" aria-label="Zeitraum">
-        <button type="button" data-xmode="month" aria-pressed="true">Monat</button>
-        <button type="button" data-xmode="weeks" aria-pressed="false">Kalenderwochen</button>
+  <dialog id="export-dialog" aria-labelledby="export-title">
+    <form method="dialog" id="export-form">
+      <h2 id="export-title">Excel-Export</h2>
+      <div class="seg" role="group" aria-label="Art des Zeitraums">
+        <button type="button" data-export-mode="month" aria-pressed="true">Monat</button>
+        <button type="button" data-export-mode="weeks" aria-pressed="false">Kalenderwochen</button>
       </div>
-      <div id="x-month" class="xfields">
-        <label>Monat <input type="month" name="month"></label>
+      <div id="export-month" class="fields">
+        <label class="stack">Monat <input class="input" type="month" name="month"></label>
       </div>
-      <div id="x-weeks" class="xfields three" hidden>
-        <label>Jahr <input type="number" name="year" inputmode="numeric" min="2000" max="2100"></label>
-        <label>Von KW <input type="number" name="kwFrom" inputmode="numeric" min="1" max="53"></label>
-        <label>Bis KW <input type="number" name="kwTo" inputmode="numeric" min="1" max="53"></label>
+      <div id="export-weeks" class="fields two" hidden>
+        <label class="stack">Von Jahr <input class="input" type="number" name="fromYear" inputmode="numeric" min="2000" max="2100"></label>
+        <label class="stack">Von KW <input class="input" type="number" name="fromWeek" inputmode="numeric" min="1" max="53"></label>
+        <label class="stack">Bis Jahr <input class="input" type="number" name="toYear" inputmode="numeric" min="2000" max="2100"></label>
+        <label class="stack">Bis KW <input class="input" type="number" name="toWeek" inputmode="numeric" min="1" max="53"></label>
       </div>
-      <p id="x-info" class="muted small"></p>
-      <div class="row">
-        <button value="cancel" class="secondary" formnovalidate>Abbrechen</button>
-        <button value="ok" class="primary">Exportieren</button>
+      <p id="export-info" class="muted small" aria-live="polite"></p>
+      <div class="row end">
+        <button type="submit" class="primary">Exportieren</button>
+        <button type="button" id="export-cancel" class="secondary">Abbrechen</button>
       </div>
     </form>
   </dialog>
