@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>NinjaTimetable</title>
+  <meta name="description" content="Arbeitszeiten pro Wochentag erfassen">
+  <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#101114" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Ninja">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <!-- ============ Tag ============ -->
+    <section id="view-day" class="view">
+      <header class="head">
+        <button class="nav" data-day="-1" aria-label="Vorheriger Tag">‹</button>
+        <div class="title">
+          <h1 id="day-title"></h1>
+          <button id="day-today" class="link" hidden>Zu heute</button>
+        </div>
+        <button class="nav" data-day="1" aria-label="Nächster Tag">›</button>
+      </header>
+
+      <div class="card total">
+        <span class="muted">Gearbeitet</span>
+        <strong id="day-total" class="big">0:00 h</strong>
+      </div>
+
+      <div id="day-blocks"></div>
+
+      <form id="add-form" class="card add" autocomplete="off">
+        <label>Von <input type="time" name="from" required></label>
+        <label>Bis <input type="time" name="to" required></label>
+        <button type="submit" class="primary">Hinzufügen</button>
+      </form>
+      <button id="now-btn" class="secondary wide">Jetzt einstempeln</button>
+    </section>
+
+    <!-- ============ Woche ============ -->
+    <section id="view-week" class="view" hidden>
+      <header class="head">
+        <button class="nav" data-week="-1" aria-label="Vorherige Woche">‹</button>
+        <div class="title">
+          <h1 id="week-title"></h1>
+          <span id="week-range" class="muted small"></span>
+        </div>
+        <button class="nav" data-week="1" aria-label="Nächste Woche">›</button>
+      </header>
+      <div id="week-days"></div>
+      <div class="card total">
+        <span class="muted">Summe Woche</span>
+        <strong id="week-total" class="big">0:00 h</strong>
+      </div>
+    </section>
+
+    <!-- ============ Dashboard ============ -->
+    <section id="view-dash" class="view" hidden>
+      <header class="head"><div class="title"><h1>Dashboard</h1></div></header>
+
+      <div class="card hero">
+        <span class="muted">Diese Woche bisher</span>
+        <strong id="dash-week" class="hero-num">0:00 h</strong>
+        <span id="dash-week-sub" class="muted small"></span>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Peak-Arbeitsstunden</h2>
+          <div class="seg" role="group" aria-label="Zeitraum">
+            <button data-peak="week" aria-pressed="true">Diese Woche</button>
+            <button data-peak="all" aria-pressed="false">Gesamt</button>
+          </div>
+        </div>
+        <p id="peak-summary" class="muted small"></p>
+        <div id="peak-chart" class="chart"></div>
+      </div>
+
+      <div class="card">
+        <h2>Daten</h2>
+        <p class="muted small">Alles wird nur auf diesem Gerät gespeichert. Ab und zu ein Backup machen.</p>
+        <div class="row">
+          <button id="xlsx-open" class="primary">Excel-Export</button>
+          <button id="export" class="secondary">Backup speichern</button>
+          <label class="secondary filebtn">Backup laden<input type="file" id="import" accept="application/json,.json"></label>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar" role="tablist">
+    <button role="tab" data-view="day" aria-selected="true"><span class="ico">◷</span>Heute</button>
+    <button role="tab" data-view="week" aria-selected="false"><span class="ico">▦</span>Woche</button>
+    <button role="tab" data-view="dash" aria-selected="false"><span class="ico">▤</span>Dashboard</button>
+  </nav>
+
+  <dialog id="xlsx-dialog">
+    <form method="dialog" id="xlsx-form">
+      <h2>Excel-Export</h2>
+      <div class="seg wide-seg" role="group" aria-label="Zeitraum">
+        <button type="button" data-xmode="month" aria-pressed="true">Monat</button>
+        <button type="button" data-xmode="weeks" aria-pressed="false">Kalenderwochen</button>
+      </div>
+      <div id="x-month" class="xfields">
+        <label>Monat <input type="month" name="month"></label>
+      </div>
+      <div id="x-weeks" class="xfields three" hidden>
+        <label>Jahr <input type="number" name="year" inputmode="numeric" min="2000" max="2100"></label>
+        <label>Von KW <input type="number" name="kwFrom" inputmode="numeric" min="1" max="53"></label>
+        <label>Bis KW <input type="number" name="kwTo" inputmode="numeric" min="1" max="53"></label>
+      </div>
+      <p id="x-info" class="muted small"></p>
+      <div class="row">
+        <button value="cancel" class="secondary" formnovalidate>Abbrechen</button>
+        <button value="ok" class="primary">Exportieren</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="tooltip" class="tooltip" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>
