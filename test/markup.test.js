@@ -56,7 +56,8 @@ test('privat: nicht indexierbar, kein Referrer', () => {
 
 test('js/app.bundle.js ist aktuell (sonst: node tools/build.mjs)', async () => {
   const { bundle } = await import('../tools/build.mjs');
-  assert.equal(read('js/app.bundle.js'), bundle(), 'Bundle veraltet – „node tools/build.mjs“ ausführen');
+  const lf = s => s.replace(/\r\n/g, '\n');      // Git unter Windows checkt evtl. mit CRLF aus
+  assert.equal(lf(read('js/app.bundle.js')), lf(bundle()), 'Bundle veraltet – „node tools/build.mjs“ ausführen');
   assert.match(html, /<script src="js\/app\.bundle\.js"><\/script>/);
   assert.doesNotMatch(html, /type="module"/, 'Module funktionieren nicht per Doppelklick (file://)');
 });
