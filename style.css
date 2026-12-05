@@ -165,3 +165,6 @@ dialog::backdrop { background: rgba(0,0,0,.4); }
 
 #sync-status.error { color: var(--danger); }
 #sync-form { margin-top: 4px; }
+
+/* Sichtbarer Tastaturfokus (WCAG 2.4.7) */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

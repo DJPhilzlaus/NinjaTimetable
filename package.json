@@ -1,0 +1,10 @@
+{
+  "name": "ninjatimetable",
+  "private": true,
+  "description": "Simple Zeiterfassung – statische PWA ohne Abhängigkeiten. Node wird nur für die Tests benötigt.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --import ./test/setup.js --test --experimental-test-coverage --test-coverage-include=js/**"
+  }
+}

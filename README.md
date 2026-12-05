@@ -40,4 +40,29 @@ Die Seite verbietet Suchmaschinen das Indexieren (`noindex`) und gibt keinen Ref
 
 ## Lokal starten
 
-`index.html` im Browser öffnen, oder über einen beliebigen statischen Webserver ausliefern. Es gibt keinen Build-Schritt und keine Abhängigkeiten.
+Die App besteht aus ES-Modulen. Browser laden die nur über einen Webserver, nicht per Doppelklick (`file://`). Am einfachsten geht es in VS Code mit der Erweiterung **Live Server**: Rechtsklick auf `index.html` → *Open with Live Server*.
+
+Es gibt keinen Build-Schritt und keine Abhängigkeiten.
+
+## Aufbau
+
+| Datei | Inhalt |
+|---|---|
+| `index.html`, `style.css` | Oberfläche |
+| `js/app.js` | Ansichten, Eingaben, Dialoge (einziger Teil mit DOM) |
+| `js/dates.js` | Datum, ISO-Kalenderwochen, Formatierung |
+| `js/model.js` | Datenmodell, Validierung, Berechnungen, Abgleich |
+| `js/xlsx.js` | Excel-Export (OOXML + ZIP, ohne Bibliothek) |
+| `js/crypto.js` | Verschlüsselung (PBKDF2 + AES-256-GCM) |
+| `js/sync.js` | GitHub-Synchronisierung |
+| `sw.js` | Offline-Cache |
+
+## Tests
+
+Die Tests brauchen Node.js ab Version 20, sonst nichts:
+
+```sh
+npm test
+```
+
+Sie prüfen Logik, Excel-Datei (mit unabhängigem ZIP-Leser und CRC-Prüfung), Verschlüsselung, die Synchronisierung gegen eine nachgebaute GitHub-API (Konflikte, offline, falsches Passwort) und den Abgleich von HTML, CSS und Code. Auf GitHub laufen sie bei jedem Push automatisch.
