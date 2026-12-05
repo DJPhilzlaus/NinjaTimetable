@@ -2,7 +2,7 @@
 
 /* NinjaTimetable – Arbeitszeiten je Tag, lokal gespeichert.
    Speicherformat (localStorage):
-   { days: { "2026-12-05": [ { from: "08:00", to: "12:30" }, { from: "13:00", to: null } ] } }
+   { name: "…", days: { "2026-12-05": [ { from: "08:00", to: "12:30" }, { from: "13:00", to: null } ] } }
    to === null  -> Block läuft noch (eingestempelt).
    to <= from   -> Block geht über Mitternacht. */
 
@@ -16,9 +16,9 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
-    if (d && typeof d.days === 'object') return d;
+    if (d && typeof d.days === 'object') return { name: typeof d.name === 'string' ? d.name : '', days: d.days };
   } catch { /* leer starten */ }
-  return { days: {} };
+  return { name: '', days: {} };
 }
 let data = load();
 function save() {
@@ -192,86 +192,128 @@ $$('[data-peak]').forEach(b => b.addEventListener('click', () => {
   renderDash();
 }));
 
-function weekKeys(start) { return [...Array(7)].map((_, i) => keyOf(addDays(start, i))); }
+const weekKeys = start => WEEKDAYS.map((_, i) => keyOf(addDays(start, i)));
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const fmtDate = d => d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
 
 function renderDash() {
+  $('#dash-name').textContent = data.name ? `Hallo, ${data.name}` : '';
+  if (document.activeElement !== nameInput) nameInput.value = data.name;
   const thisWeek = weekKeys(monday(new Date()));
-  const weekMin = thisWeek.reduce((a, k) => a + dayMin(k), 0);
-  const daysWorked = thisWeek.filter(k => dayMin(k) > 0).length;
+  const weekMins = thisWeek.map(dayMin);
+  const weekMin = weekMins.reduce((a, m) => a + m, 0);
+  const worked = weekMins.filter(Boolean).length;
   $('#dash-week').textContent = fmt(weekMin);
-  $('#dash-week-sub').textContent = `KW ${isoWeek(new Date())} · ${daysWorked} ${daysWorked === 1 ? 'Arbeitstag' : 'Arbeitstage'}` +
-    (daysWorked ? ` · Ø ${fmt(weekMin / daysWorked)} pro Tag` : '');
+  $('#dash-week-sub').textContent = `KW ${isoWeek(new Date())} · ${plural(worked, 'Arbeitstag', 'Arbeitstage')}` +
+    (worked ? ` · Ø ${fmt(weekMin / worked)} pro Tag` : '');
 
-  // Minuten je Uhrzeit-Stunde (0–23) aufsummieren
-  const keys = peakRange === 'week' ? thisWeek : Object.keys(data.days);
-  const hours = new Array(24).fill(0);
+  const allKeys = Object.keys(data.days).filter(k => dayMin(k) > 0);
+  renderPeakDays(thisWeek, weekMins, allKeys);
+  renderPeakHours(peakRange === 'week' ? thisWeek : allKeys);
+}
+
+// Peak-Tage: diese Woche = Stunden je Tag; gesamt = Ø je Wochentag + die stärksten Tage
+function renderPeakDays(thisWeek, weekMins, allKeys) {
+  const top = $('#top-days');
+  let values, summary;
+  if (peakRange === 'week') {
+    values = weekMins;
+    const i = values.indexOf(Math.max(...values));
+    summary = values[i] ? `Stärkster Tag: ${fmtDate(dateOf(thisWeek[i]))} mit ${fmt(values[i])}` : 'Diese Woche noch keine Zeiten.';
+    top.hidden = true;
+  } else {
+    const sum = Array(7).fill(0), count = Array(7).fill(0);
+    for (const k of allKeys) { const wd = (dateOf(k).getDay() + 6) % 7; sum[wd] += dayMin(k); count[wd]++; }
+    values = sum.map((s, i) => count[i] ? s / count[i] : 0);
+    const best = [...allKeys].sort((a, b) => dayMin(b) - dayMin(a)).slice(0, 5);
+    summary = allKeys.length ? `Ø Arbeitszeit je Wochentag · ${plural(allKeys.length, 'Arbeitstag', 'Arbeitstage')}` : 'Noch keine Daten.';
+    top.innerHTML = best.map(k => `<li><span>${fmtDate(dateOf(k))}</span><b>${fmt(dayMin(k))}</b></li>`).join('');
+    top.hidden = !best.length;
+  }
+  $('#days-summary').textContent = summary;
+  renderBars($('#days-chart'), values, {
+    label: i => WEEKDAYS[i],
+    tip: i => peakRange === 'week' ? `${fmtDate(dateOf(thisWeek[i]))} · ${fmt(values[i])}` : `${WEEKDAYS[i]} · Ø ${fmt(values[i])}`,
+    aria: 'Arbeitsstunden je Wochentag',
+  });
+}
+
+// Peak-Uhrzeiten: Minuten je Stunde des Tages (0–23)
+function renderPeakHours(keys) {
+  const hours = Array(24).fill(0);
   for (const k of keys) for (const b of data.days[k] || []) {
     const sp = span(k, b);
-    if (!sp) continue;
-    for (let m = sp[0]; m < sp[1]; m++) hours[Math.floor(m / 60) % 24]++;
+    if (sp) for (let m = sp[0]; m < sp[1]; m++) hours[Math.floor(m / 60) % 24]++;
   }
-  const weeks = peakRange === 'all' ? new Set(Object.keys(data.days).filter(k => dayMin(k) > 0).map(k => keyOf(monday(dateOf(k))))).size : 1;
-  const peak = Math.max(...hours);
-  const peakH = hours.indexOf(peak);
-  $('#peak-summary').textContent = peak
-    ? `Am meisten gearbeitet zwischen ${peakH}:00 und ${peakH + 1}:00 Uhr` +
-      (peakRange === 'all' ? ` · Daten aus ${weeks} ${weeks === 1 ? 'Woche' : 'Wochen'}` : '')
-    : 'Noch keine Daten.';
-  renderPeakChart(hours, peakH, peak);
+  const h = hours.indexOf(Math.max(...hours));
+  $('#hours-summary').textContent = hours[h] ? `Am meisten gearbeitet zwischen ${h}:00 und ${h + 1}:00 Uhr` : 'Noch keine Daten.';
+  renderBars($('#hours-chart'), hours, {
+    label: i => (i % 3 ? '' : String(i)),
+    tip: i => `${i}:00–${i + 1}:00 Uhr · ${fmt(hours[i])}`,
+    aria: 'Arbeitsstunden je Uhrzeit',
+  });
 }
 
-function renderPeakChart(hours, peakH, peak) {
+// Balkendiagramm (eine Reihe, Werte in Minuten). Höchster Balken wird hervorgehoben und beschriftet.
+function renderBars(el, values, { label, tip, aria }) {
   const W = 360, H = 170, L = 26, R = 4, T = 16, B = 18;
-  const iw = W - L - R, ih = H - T - B;
+  const ih = H - T - B, band = (W - L - R) / values.length, bw = Math.min(28, band * 0.7);
+  const peak = Math.max(...values), peakI = values.indexOf(peak);
   const maxH = Math.max(1, peak / 60);
-  const step = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find(s => maxH / s <= 4) || 1000;
+  const step = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500].find(s => maxH / s <= 4) ?? 1000;
   const yMax = Math.ceil(maxH / step) * step;
-  const y = h => T + ih - (h / yMax) * ih;
-  const band = iw / 24, bw = band * 0.7;
+  const y = min => T + ih - (min / 60 / yMax) * ih;
+  const cx = i => L + band * i + band / 2;
 
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Arbeitsstunden je Uhrzeit">`;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${aria}">`;
   for (let v = 0; v <= yMax + 1e-9; v += step) {
-    s += `<line class="${v ? 'gridline' : 'baseline'}" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/>`;
-    s += `<text x="${L - 4}" y="${y(v) + 3}" text-anchor="end">${v.toLocaleString('de-DE')}</text>`;
+    const yy = y(v * 60);
+    s += `<line class="${v ? 'gridline' : 'baseline'}" x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}"/>` +
+         `<text x="${L - 4}" y="${yy + 3}" text-anchor="end">${v.toLocaleString('de-DE')}</text>`;
   }
-  hours.forEach((m, i) => {
-    const x = L + band * i + (band - bw) / 2, h = m / 60;
-    s += `<g data-h="${i}"><rect class="hit" x="${L + band * i}" y="${T}" width="${band}" height="${ih}"/>`;
+  values.forEach((m, i) => {
+    s += `<g data-i="${i}"><rect class="hit" x="${L + band * i}" y="${T}" width="${band}" height="${ih}"/>`;
     if (m) {
-      const top = y(h), hh = y(0) - top, r = Math.min(3, hh, bw / 2);
-      s += `<path class="bar${i === peakH ? ' peak' : ''}" d="M${x},${y(0)}V${top + r}Q${x},${top} ${x + r},${top}H${x + bw - r}Q${x + bw},${top} ${x + bw},${top + r}V${y(0)}Z"/>`;
+      const x = cx(i) - bw / 2, top = y(m), r = Math.min(3, y(0) - top, bw / 2);
+      s += `<path class="bar${i === peakI ? ' peak' : ''}" d="M${x},${y(0)}V${top + r}Q${x},${top} ${x + r},${top}H${x + bw - r}Q${x + bw},${top} ${x + bw},${top + r}V${y(0)}Z"/>`;
     }
-    s += '</g>';
-    if (i % 3 === 0) s += `<text x="${L + band * i + band / 2}" y="${H - 5}" text-anchor="middle">${i}</text>`;
+    s += `</g><text x="${cx(i)}" y="${H - 5}" text-anchor="middle">${label(i)}</text>`;
   });
-  if (peak) s += `<text class="peak-label" x="${L + band * peakH + band / 2}" y="${y(peak / 60) - 4}" text-anchor="middle">${fmt(peak).replace(' h', '')}</text>`;
-  s += '</svg>';
-  const el = $('#peak-chart');
-  el.innerHTML = s;
+  if (peak) s += `<text class="peak-label" x="${cx(peakI)}" y="${y(peak) - 4}" text-anchor="middle">${fmt(peak).replace(' h', '')}</text>`;
+  el.innerHTML = s + '</svg>';
 
-  const tip = $('#tooltip');
-  const showTip = (ev, i) => {
-    tip.textContent = `${i}:00–${i + 1}:00 Uhr · ${fmt(hours[i])}`;
-    tip.hidden = false;
-    const r = tip.getBoundingClientRect();
-    tip.style.left = Math.max(8, Math.min(innerWidth - r.width - 8, ev.clientX - r.width / 2)) + 'px';
-    tip.style.top = Math.max(8, ev.clientY - r.height - 16) + 'px';
+  const tt = $('#tooltip');
+  const show = (ev, i) => {
+    tt.textContent = tip(i);
+    tt.hidden = false;
+    const r = tt.getBoundingClientRect();
+    tt.style.left = `${Math.max(8, Math.min(innerWidth - r.width - 8, ev.clientX - r.width / 2))}px`;
+    tt.style.top = `${Math.max(8, ev.clientY - r.height - 16)}px`;
   };
-  $$('g[data-h]', el).forEach(g => {
-    const i = Number(g.dataset.h);
-    g.addEventListener('pointerdown', ev => showTip(ev, i));
-    g.addEventListener('pointermove', ev => showTip(ev, i));
-    g.addEventListener('pointerleave', () => { tip.hidden = true; });
+  $$('g[data-i]', el).forEach(g => {
+    const i = Number(g.dataset.i);
+    g.addEventListener('pointerdown', ev => show(ev, i));
+    g.addEventListener('pointermove', ev => show(ev, i));
+    g.addEventListener('pointerleave', () => { tt.hidden = true; });
   });
 }
-document.addEventListener('pointerdown', ev => { if (!ev.target.closest('#peak-chart')) $('#tooltip').hidden = true; });
+document.addEventListener('pointerdown', ev => { if (!ev.target.closest('.chart')) $('#tooltip').hidden = true; });
+
+/* ---------- Profil ---------- */
+
+const nameInput = $('#user-name');
+nameInput.addEventListener('change', () => {
+  data.name = nameInput.value.trim();
+  save();
+  render();
+});
+nameInput.addEventListener('keydown', ev => { if (ev.key === 'Enter') nameInput.blur(); });
 
 /* ---------- Backup ---------- */
 
-$('#export').addEventListener('click', async () => {
-  const name = `ninjatimetable-${todayKey()}.json`;
+$('#export').addEventListener('click', () => {
   // iPhone: Teilen-Menü (in Dateien sichern, AirDrop …); sonst normaler Download
-  shareOrDownload(new File([JSON.stringify(data, null, 2)], name, { type: 'application/json' }));
+  shareOrDownload(new File([JSON.stringify(data, null, 2)], `ninjatimetable-${todayKey()}.json`, { type: 'application/json' }));
 });
 
 $('#import').addEventListener('change', async ev => {
@@ -282,11 +324,11 @@ $('#import').addEventListener('change', async ev => {
     const d = JSON.parse(await f.text());
     if (!d || typeof d.days !== 'object') throw new Error('Keine gültige Backup-Datei');
     if (!confirm('Backup laden? Die aktuellen Daten werden ersetzt.')) return;
-    data = { days: d.days };
+    data = { name: typeof d.name === 'string' ? d.name : '', days: d.days };
     save();
     render();
   } catch (e) {
-    alert('Laden fehlgeschlagen: ' + e.message);
+    alert(`Laden fehlgeschlagen: ${e.message}`);
   }
 });
 
@@ -366,7 +408,7 @@ function exportXlsx(r) {
   detail.push([], [['Gesamt', H], '', '', '', '', [total / 60, BOLDNUM]]);
 
   const blob = buildXlsx([
-    { name: 'Übersicht', rows: [[[`Arbeitszeit ${r.label}`, H]], [], ...days], cols: [16, 6, 6, 10] },
+    { name: 'Übersicht', rows: [[[`Arbeitszeit ${r.label}`, H]], ...(data.name ? [[`Name: ${data.name}`]] : []), [], ...days], cols: [16, 6, 6, 10] },
     { name: 'Zeiten', rows: detail, cols: [12, 6, 6, 8, 8, 10] },
   ]);
   shareOrDownload(new File([blob], `Arbeitszeit-${r.file}.xlsx`,

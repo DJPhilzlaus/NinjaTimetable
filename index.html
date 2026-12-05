@@ -4,7 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>NinjaTimetable</title>
-  <meta name="description" content="Arbeitszeiten pro Wochentag erfassen">
+  <!-- Privat: nicht indexieren, keine Vorschau, keinen Referrer weitergeben -->
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
+  <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#101114" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -64,7 +66,7 @@
 
     <!-- ============ Dashboard ============ -->
     <section id="view-dash" class="view" hidden>
-      <header class="head"><div class="title"><h1>Dashboard</h1></div></header>
+      <header class="head"><div class="title"><h1>Dashboard</h1><span id="dash-name" class="muted small"></span></div></header>
 
       <div class="card hero">
         <span class="muted">Diese Woche bisher</span>
@@ -72,16 +74,27 @@
         <span id="dash-week-sub" class="muted small"></span>
       </div>
 
+      <div class="seg wide-seg" role="group" aria-label="Zeitraum der Diagramme">
+        <button data-peak="week" aria-pressed="true">Diese Woche</button>
+        <button data-peak="all" aria-pressed="false">Gesamt</button>
+      </div>
+
       <div class="card">
-        <div class="card-head">
-          <h2>Peak-Arbeitsstunden</h2>
-          <div class="seg" role="group" aria-label="Zeitraum">
-            <button data-peak="week" aria-pressed="true">Diese Woche</button>
-            <button data-peak="all" aria-pressed="false">Gesamt</button>
-          </div>
-        </div>
-        <p id="peak-summary" class="muted small"></p>
-        <div id="peak-chart" class="chart"></div>
+        <h2>Peak-Tage</h2>
+        <p id="days-summary" class="muted small"></p>
+        <div id="days-chart" class="chart"></div>
+        <ol id="top-days" class="top-days" hidden></ol>
+      </div>
+
+      <div class="card">
+        <h2>Peak-Uhrzeiten</h2>
+        <p id="hours-summary" class="muted small"></p>
+        <div id="hours-chart" class="chart"></div>
+      </div>
+
+      <div class="card">
+        <h2>Profil</h2>
+        <label class="field">Name <input id="user-name" type="text" autocomplete="name" placeholder="Dein Name" enterkeyhint="done"></label>
       </div>
 
       <div class="card">
