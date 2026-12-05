@@ -1,0 +1,14 @@
+{
+  "name": "NinjaTimetable",
+  "short_name": "Ninja",
+  "description": "Simple Zeiterfassung mit Auswertung",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "lang": "de",
+  "background_color": "#14161a",
+  "theme_color": "#14161a",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
