@@ -16,9 +16,9 @@ test('ISO-Kalenderwochen an Jahresgrenzen', () => {
 });
 
 test('Dauer wird erst gerundet, dann zerlegt (kein „1:60 h“)', () => {
-  assert.equal(fmtDuration(119.7), '2:00 h');
-  assert.equal(fmtDuration(59.4), '0:59 h');
-  assert.equal(fmtDuration(0), '0:00 h');
+  assert.equal(fmtDuration(119.7), '02:00 h');
+  assert.equal(fmtDuration(59.4), '00:59 h');
+  assert.equal(fmtDuration(0), '00:00 h');
   assert.equal(fmtDuration(605), '10:05 h');
 });
 

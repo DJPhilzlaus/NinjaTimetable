@@ -41,7 +41,7 @@ const weekLabel = d => `KW ${isoWeek(d)}/${isoYear(d)}`;
 // Dauer in Minuten → "7:05 h" (erst runden, dann teilen – sonst entsteht "1:60")
 function fmtDuration(min) {
   const m = Math.round(min);
-  return `${Math.floor(m / 60)}:${pad(m % 60)} h`;
+  return `${pad(Math.floor(m / 60))}:${pad(m % 60)} h`;
 }
 
 const dateFmt = {
@@ -606,7 +606,8 @@ const isStandalone = navigator.standalone === true || matchMedia('(display-mode:
 
 const el = {
   dayTitle: $('#day-title'), dayPick: $('#day-pick'), dayToday: $('#day-today'), dayTotal: $('#day-total'),
-  dayBlocks: $('#day-blocks'), addForm: $('#add-form'), clockBtn: $('#clock-btn'),
+  dayBlocks: $('#day-blocks'), addForm: $('#add-form'), clockBtn: $('#clock-btn'), clockLabel: $('#clock-label'),
+  clockIcon: $('#clock-icon'), timePanel: $('#time-panel'), dayLive: $('#day-live'), dayLiveText: $('#day-live-text'),
   weekTitle: $('#week-title'), weekRange: $('#week-range'), weekDays: $('#week-days'), weekTotal: $('#week-total'),
   greeting: $('#dash-greeting'), dashWeek: $('#dash-week'), dashWeekSub: $('#dash-week-sub'),
   daysSummary: $('#days-summary'), daysChart: $('#days-chart'), topDays: $('#top-days'),
@@ -640,7 +641,16 @@ function persist() {
 
 // Speichert nur, wenn sich wirklich etwas geändert hat, und stößt dann die Synchronisierung an.
 function commit() {
-  if (markChanges(data, saved) && persist()) sync.schedule();
+  if (!markChanges(data, saved) || !persist()) return;
+  sync.schedule();
+  pulse();
+}
+
+// Kurzer Cyan-Impuls am Zeitpanel als Rückmeldung „gespeichert“
+function pulse() {
+  el.timePanel.classList.remove('pulse');
+  void el.timePanel.offsetWidth;                      // Animation neu starten
+  el.timePanel.classList.add('pulse');
 }
 
 const dialogsOpen = () => el.blockDialog.open || el.exportDialog.open;
@@ -701,7 +711,7 @@ function renderDay() {
         <span class="dur">${isStale(key, b) ? 'vergessen?' : fmt(blockMinutes(key, b))}</span>
         <span class="chev" aria-hidden="true">›</span>
       </button>`).join('')
-    : '<p class="empty">Noch keine Zeiten erfasst.</p>';
+    : `<div class="empty"><svg class="empty-clock" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21"/><circle cx="24" cy="24" r="15"/><path d="M24 14v10l6 4"/></svg><p>Noch keine Zeiten erfasst.</p></div>`;
 
   // Formular vorbelegen: Von = Ende des letzten Blocks, Bis = jetzt (nur heute)
   const { from, to } = el.addForm;
@@ -712,10 +722,14 @@ function renderDay() {
   }
 
   const open = findOpen(data);
+  const since = open && `${open.key === todayKey() ? '' : `${dayShort(open.key)} `}${open.block.from}`;
   el.clockBtn.hidden = !isToday && !open;
-  el.clockBtn.textContent = open
-    ? `Ausstempeln (seit ${open.key === todayKey() ? '' : `${dayShort(open.key)} `}${open.block.from})`
-    : 'Jetzt einstempeln';
+  el.clockBtn.classList.toggle('active', Boolean(open));
+  el.clockIcon.setAttribute('href', open ? '#i-stop' : '#i-play');
+  el.clockLabel.textContent = open ? `Ausstempeln (seit ${since})` : 'Jetzt einstempeln';
+  el.timePanel.classList.toggle('running', Boolean(open && open.key === key));
+  el.dayLive.hidden = !(open && open.key === key);
+  el.dayLiveText.textContent = open ? `Läuft seit ${open.block.from}` : '';
 }
 
 el.dayBlocks.addEventListener('click', ev => {
@@ -841,14 +855,28 @@ function renderWeek() {
   el.weekRange.textContent = `${dateFmt.short.format(weekStart)} – ${dateFmt.short.format(addDays(weekStart, 6))}`;
   const keys = weekKeys(weekStart), mins = keys.map(k => dayMinutes(data, k));
   el.weekDays.innerHTML = keys.map((key, i) => {
-    const spans = (data.days[key] ?? []).map(b => `${b.from}–${b.to ?? 'läuft'}`).join(', ');
-    return `<button class="wday${key === todayKey() ? ' today' : ''}" data-key="${key}">
+    const blocks = data.days[key] ?? [];
+    const spans = blocks.map(b => `${b.from}–${b.to ?? 'läuft'}`).join(', ');
+    const classes = ['wday', key === todayKey() && 'today', i >= 5 && 'weekend'].filter(Boolean).join(' ');
+    return `<button class="${classes}" data-key="${key}" aria-label="${WEEKDAYS[i]} ${dateFmt.short.format(dateOf(key))}: ${esc(spans) || 'keine Zeiten'}">
       <span class="name">${WEEKDAYS[i]}<small>${dateFmt.short.format(dateOf(key))}</small></span>
-      <span class="spans">${esc(spans) || '–'}</span>
-      <span class="dur">${mins[i] ? fmt(mins[i]) : ''}</span>
+      ${dayTrack(key, blocks)}
+      <span class="dur">${mins[i] ? fmt(mins[i]) : '–'}</span>
     </button>`;
   }).join('');
   el.weekTotal.textContent = fmt(sum(mins));
+}
+
+// 24-Stunden-Leiste eines Tages: jedes Intervall an seiner Uhrzeit (über Mitternacht bis 24 Uhr gekappt)
+function dayTrack(key, blocks) {
+  const toMin = hhmm => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
+  const rects = blocks.map(b => {
+    const start = toMin(b.from);
+    const end = b.to === null ? (key === todayKey() ? Math.max(start + 1, toMin(nowHHMM())) : start + 1)
+      : b.to <= b.from ? 1440 : toMin(b.to);
+    return `<rect class="${b.to === null ? 'iv open' : 'iv'}" x="${(start / 1440) * 240}" y="2" width="${Math.max(1.5, ((end - start) / 1440) * 240)}" height="8" rx="2"/>`;
+  }).join('');
+  return `<svg class="track" viewBox="0 0 240 12" preserveAspectRatio="none" aria-hidden="true"><rect class="rail" x="0" y="5" width="240" height="2"/>${rects}</svg>`;
 }
 
 el.weekDays.addEventListener('click', ev => {
@@ -922,6 +950,10 @@ function renderPeakHours(keys) {
 
 // Balkendiagramm einer Reihe (Werte in Minuten); der höchste Balken wird hervorgehoben und beschriftet.
 function renderBars(container, values, { label, tip, aria }) {
+  if (!values.some(Boolean)) {
+    container.innerHTML = '<p class="chart-empty">Noch keine Daten für dieses Diagramm.</p>';
+    return;
+  }
   const W = 360, HEIGHT = 170, LEFT = 26, RIGHT = 4, TOP = 16, BOTTOM = 18;
   const plotH = HEIGHT - TOP - BOTTOM, band = (W - LEFT - RIGHT) / values.length, bw = Math.min(28, band * 0.7);
   const peak = Math.max(...values), peakIndex = values.indexOf(peak);
@@ -945,7 +977,7 @@ function renderBars(container, values, { label, tip, aria }) {
     }
     svg += `</g><text x="${cx(i)}" y="${HEIGHT - 5}" text-anchor="middle">${esc(label(i))}</text>`;
   });
-  if (peak) svg += `<text class="peak-label" x="${cx(peakIndex)}" y="${y(peak) - 4}" text-anchor="middle">${fmt(peak).replace(' h', '')}</text>`;
+  if (peak) svg += `<text class="peak-label" x="${cx(peakIndex)}" y="${y(peak) - 4}" text-anchor="middle">${fmt(peak)}</text>`;
   container.innerHTML = `${svg}</svg>`;
 
   const showTip = (ev, i) => {
@@ -1119,8 +1151,7 @@ const sync = createSync({
     if (persist() && !dialogsOpen()) render();
   },
   onStatus(text, { error, connected, repo }) {
-    el.syncStatus.textContent = text;
-    el.syncStatus.classList.toggle('error', error);
+    setSyncStatus(text, error ? 'error' : /…$/.test(text) ? 'busy' : connected ? 'ok' : 'idle');
     el.syncForm.hidden = connected;
     el.syncConnected.hidden = !connected;
     el.syncRepo.textContent = repo;
@@ -1128,18 +1159,23 @@ const sync = createSync({
   },
 });
 
+// Statuskapsel: Punkt + Text; Zustand steuert die Farbe (ok/busy/error/idle)
+function setSyncStatus(text, state) {
+  el.syncStatus.textContent = text;
+  el.syncStatus.dataset.state = state;
+  el.syncStatus.hidden = !text;
+}
+
 el.syncForm.addEventListener('submit', async ev => {
   ev.preventDefault();
   const f = el.syncForm, button = f.querySelector('button[type="submit"]');
   button.disabled = true;
-  el.syncStatus.textContent = 'Verbinde …';
-  el.syncStatus.classList.remove('error');
+  setSyncStatus('Verbinde …', 'busy');
   try {
     await sync.connect(f.repo.value.trim(), f.token.value.trim(), f.password.value);
     f.reset();
   } catch (e) {
-    el.syncStatus.textContent = e instanceof SyncError ? e.message : `Verbindung fehlgeschlagen: ${e.message}`;
-    el.syncStatus.classList.add('error');
+    setSyncStatus(e instanceof SyncError ? e.message : `Verbindung fehlgeschlagen: ${e.message}`, 'error');
   } finally {
     button.disabled = false;
   }

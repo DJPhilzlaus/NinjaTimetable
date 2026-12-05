@@ -34,7 +34,7 @@ export const weekLabel = d => `KW ${isoWeek(d)}/${isoYear(d)}`;
 // Dauer in Minuten → "7:05 h" (erst runden, dann teilen – sonst entsteht "1:60")
 export function fmtDuration(min) {
   const m = Math.round(min);
-  return `${Math.floor(m / 60)}:${pad(m % 60)} h`;
+  return `${pad(Math.floor(m / 60))}:${pad(m % 60)} h`;
 }
 
 export const dateFmt = {

@@ -7,27 +7,56 @@
   <!-- Privat: nicht indexieren, keine Vorschau, keinen Referrer weitergeben -->
   <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'self'">
-  <meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#101114" media="(prefers-color-scheme: dark)">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'self'">
+  <meta name="theme-color" content="#071d2b">
+  <meta name="color-scheme" content="dark">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Ninja">
   <meta name="format-detection" content="telephone=no">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
+  <link rel="preload" href="fonts/exo-2-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/rajdhani-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
   <script src="js/boot.js"></script>
 </head>
 <body>
+  <!-- Eigene Outline-Icons (24-px-Raster) -->
+  <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></symbol>
+    <symbol id="i-sync" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M9 13l3 4M12 13l-3 4M14 13h2M14 17h2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l5.5-3.5z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="1"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+    <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M5 19c0-8 5-14 15-14 0 10-6 15-14 15"/><path d="M5 19l8-8"/></symbol>
+  </svg>
+
   <p id="boot-error" class="boot-error" role="alert" hidden></p>
+
+  <nav class="tabbar" aria-label="Ansichten">
+    <div class="brand" aria-hidden="true"><svg class="icon"><use href="#i-leaf"/></svg>NinjaTimetable</div>
+    <button data-view="day" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span>Heute</span></button>
+    <button data-view="week"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg><span>Woche</span></button>
+    <button data-view="dash"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg><span>Dashboard</span></button>
+    <button data-view="settings"><svg class="icon" aria-hidden="true"><use href="#i-gear"/></svg><span>Einstellungen</span></button>
+  </nav>
+
   <main>
-    <!-- ============ Tag ============ -->
-    <section id="view-day" class="view" aria-labelledby="day-title">
+    <!-- ============ Heute ============ -->
+    <section id="view-day" class="view narrow" aria-labelledby="day-title">
       <header class="head">
-        <button class="nav" data-day-step="-1" aria-label="Vorheriger Tag">‹</button>
+        <button class="round" data-day-step="-1" aria-label="Vorheriger Tag"><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg></button>
         <div class="title">
           <label class="pick">
             <h1 id="day-title"></h1>
@@ -35,50 +64,57 @@
           </label>
           <button id="day-today" class="link" hidden>Zu heute</button>
         </div>
-        <button class="nav" data-day-step="1" aria-label="Nächster Tag">›</button>
+        <button class="round" data-day-step="1" aria-label="Nächster Tag"><svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button>
       </header>
 
-      <div class="card total">
-        <span class="muted">Gearbeitet</span>
-        <strong id="day-total" class="big" aria-live="polite">0:00 h</strong>
+      <div id="time-panel" class="panel time-panel">
+        <span class="label">Gearbeitet</span>
+        <strong id="day-total" class="time-value" aria-live="polite">00:00 h</strong>
+        <span id="day-live" class="live" hidden><span class="dot" aria-hidden="true"></span><span id="day-live-text"></span></span>
       </div>
 
-      <div id="day-blocks"></div>
+      <div id="day-blocks" class="blocks"></div>
 
-      <form id="add-form" class="card add" autocomplete="off">
+      <form id="add-form" class="panel add" autocomplete="off">
+        <h2 class="panel-title">Zeit hinzufügen</h2>
         <label class="stack">Von <input class="input" type="time" name="from" required></label>
         <label class="stack">Bis <input class="input" type="time" name="to" required></label>
-        <button type="submit" class="primary">Hinzufügen</button>
+        <button type="submit" class="btn primary"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Hinzufügen</button>
       </form>
-      <button id="clock-btn" class="secondary wide"></button>
+      <button id="clock-btn" class="btn secondary wide clock"><svg class="icon" aria-hidden="true"><use id="clock-icon" href="#i-play"/></svg><span id="clock-label"></span></button>
     </section>
 
     <!-- ============ Woche ============ -->
-    <section id="view-week" class="view" aria-labelledby="week-title" hidden>
+    <section id="view-week" class="view wide-view" aria-labelledby="week-title" hidden>
       <header class="head">
-        <button class="nav" data-week-step="-1" aria-label="Vorherige Woche">‹</button>
+        <button class="round" data-week-step="-1" aria-label="Vorherige Woche"><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg></button>
         <div class="title">
           <h1 id="week-title"></h1>
           <span id="week-range" class="muted small"></span>
         </div>
-        <button class="nav" data-week-step="1" aria-label="Nächste Woche">›</button>
+        <button class="round" data-week-step="1" aria-label="Nächste Woche"><svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></button>
       </header>
-      <div id="week-days"></div>
-      <div class="card total">
-        <span class="muted">Summe Woche</span>
-        <strong id="week-total" class="big" aria-live="polite">0:00 h</strong>
+      <div class="week-layout">
+        <div class="panel week-panel">
+          <div class="scale" aria-hidden="true"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
+          <div id="week-days"></div>
+        </div>
+        <div class="panel kpi-panel">
+          <span class="label">Summe Woche</span>
+          <strong id="week-total" class="kpi" aria-live="polite">00:00 h</strong>
+        </div>
       </div>
     </section>
 
     <!-- ============ Dashboard ============ -->
-    <section id="view-dash" class="view" aria-labelledby="dash-title" hidden>
+    <section id="view-dash" class="view wide-view" aria-labelledby="dash-title" hidden>
       <header class="head">
         <div class="title"><h1 id="dash-title">Dashboard</h1><span id="dash-greeting" class="muted small"></span></div>
       </header>
 
-      <div class="card hero">
-        <span class="muted">Diese Woche bisher</span>
-        <strong id="dash-week" class="hero-num">0:00 h</strong>
+      <div class="panel kpi-panel is-active">
+        <span class="label">Diese Woche bisher</span>
+        <strong id="dash-week" class="time-value">00:00 h</strong>
         <span id="dash-week-sub" class="muted small"></span>
       </div>
 
@@ -87,77 +123,74 @@
         <button data-scope="all" aria-pressed="false">Gesamt</button>
       </div>
 
-      <div class="card">
-        <h2>Peak-Tage</h2>
-        <p id="days-summary" class="muted small"></p>
-        <div id="days-chart" class="chart"></div>
-        <ol id="top-days" class="top-days" aria-label="Die stärksten Tage" hidden></ol>
+      <div class="chart-grid">
+        <div class="panel">
+          <h2 class="panel-title">Peak-Tage</h2>
+          <p id="days-summary" class="muted small"></p>
+          <div id="days-chart" class="chart"></div>
+          <ol id="top-days" class="top-days" aria-label="Die stärksten Tage" hidden></ol>
+        </div>
+        <div class="panel">
+          <h2 class="panel-title">Peak-Uhrzeiten</h2>
+          <p id="hours-summary" class="muted small"></p>
+          <div id="hours-chart" class="chart"></div>
+        </div>
       </div>
 
-      <div class="card">
-        <h2>Peak-Uhrzeiten</h2>
-        <p id="hours-summary" class="muted small"></p>
-        <div id="hours-chart" class="chart"></div>
-      </div>
-
-      <div class="card">
-        <h2>Excel-Export</h2>
-        <p class="muted small">Arbeitszeiten für einen Monat oder für Kalenderwochen als Excel-Datei.</p>
-        <button id="export-open" class="primary wide">Excel-Export</button>
+      <div class="panel export-panel">
+        <svg class="icon framed" aria-hidden="true"><use href="#i-file"/></svg>
+        <div>
+          <h2 class="panel-title">Excel-Export</h2>
+          <p class="muted small">Arbeitszeiten für einen Monat oder für Kalenderwochen als Excel-Datei.</p>
+        </div>
+        <button id="export-open" class="btn primary">Exportieren</button>
       </div>
     </section>
 
     <!-- ============ Einstellungen ============ -->
-    <section id="view-settings" class="view" aria-labelledby="settings-title" hidden>
+    <section id="view-settings" class="view narrow" aria-labelledby="settings-title" hidden>
       <header class="head"><div class="title"><h1 id="settings-title">Einstellungen</h1></div></header>
 
-      <div class="card">
-        <h2>Profil</h2>
+      <div class="panel">
+        <h2 class="panel-title"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg>Profil</h2>
         <label class="stack">Name Mitarbeitende Person <input id="user-name" class="input" type="text" autocomplete="name" placeholder="Dein Name" enterkeyhint="done" maxlength="80"></label>
       </div>
 
-      <div class="card">
-        <h2>Synchronisierung</h2>
-        <p id="sync-status" class="muted small" aria-live="polite"></p>
+      <div class="panel">
+        <h2 class="panel-title"><svg class="icon" aria-hidden="true"><use href="#i-sync"/></svg>Synchronisierung</h2>
+        <p id="sync-status" class="capsule" data-state="idle" aria-live="polite" hidden></p>
         <form id="sync-form" class="fields" autocomplete="off">
           <p class="muted small">Gleicht die Zeiten über GitHub zwischen Laptop und Handy ab. Die Daten werden vorher auf dem Gerät verschlüsselt. Auf GitHub ist ohne das Passwort nichts lesbar.</p>
           <label class="stack">Repo <input class="input" name="repo" placeholder="besitzer/NinjaTimetable" autocapitalize="off" spellcheck="false" required></label>
           <label class="stack">GitHub-Token <input class="input" name="token" type="password" autocomplete="off" required></label>
           <label class="stack">Passwort für die Verschlüsselung <input class="input" name="password" type="password" autocomplete="new-password" minlength="8" required></label>
-          <p class="muted small">Auf jedem Gerät dasselbe Passwort verwenden. Geht es verloren, sind die Daten auf GitHub nicht wiederherstellbar.</p>
-          <button type="submit" class="primary">Verbinden</button>
+          <p class="info small">Auf jedem Gerät dasselbe Passwort verwenden. Geht es verloren, sind die Daten auf GitHub nicht wiederherstellbar.</p>
+          <button type="submit" class="btn primary">Verbinden</button>
         </form>
         <div id="sync-connected" hidden>
           <p class="small">Verbunden mit <b id="sync-repo"></b></p>
           <div class="row">
-            <button id="sync-now" class="secondary">Jetzt synchronisieren</button>
-            <button id="sync-disconnect" class="danger">Trennen</button>
+            <button id="sync-now" class="btn secondary"><svg class="icon" aria-hidden="true"><use href="#i-sync"/></svg>Jetzt synchronisieren</button>
+            <button id="sync-disconnect" class="btn danger">Trennen</button>
           </div>
         </div>
       </div>
 
-      <div class="card">
-        <h2>Backup</h2>
-        <p class="muted small">Die Daten liegen auf diesem Gerät, mit Synchronisierung zusätzlich verschlüsselt auf GitHub. Ein Backup als Datei schadet trotzdem nicht.</p>
-        <p id="standalone-hint" class="hint small" hidden>Tipp: Über <b>Teilen → Zum Home-Bildschirm</b> wird daraus eine App. Achtung: Safari und die Home-Bildschirm-App speichern getrennt – vorhandene Daten per Backup oder Synchronisierung übertragen.</p>
+      <div class="panel">
+        <h2 class="panel-title"><svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg>Backup</h2>
+        <p class="info small">Die Daten liegen auf diesem Gerät, bei aktiver Synchronisierung zusätzlich verschlüsselt auf GitHub. Die Backup-Datei selbst ist <b>nicht</b> verschlüsselt.</p>
+        <p id="standalone-hint" class="info small" hidden>Tipp: Über <b>Teilen → Zum Home-Bildschirm</b> wird daraus eine App. Safari und die Home-Bildschirm-App speichern getrennt – vorhandene Daten per Backup oder Synchronisierung übertragen.</p>
         <div class="row">
-          <button id="backup-save" class="secondary">Backup speichern</button>
-          <label class="secondary filebtn">Backup laden<input type="file" id="backup-load" accept="application/json,.json"></label>
+          <button id="backup-save" class="btn secondary">Backup speichern</button>
+          <label class="btn secondary filebtn">Backup laden<input type="file" id="backup-load" accept="application/json,.json"></label>
         </div>
       </div>
     </section>
   </main>
 
-  <nav class="tabbar" aria-label="Ansichten">
-    <button data-view="day" aria-current="page"><span class="ico" aria-hidden="true">◷</span>Heute</button>
-    <button data-view="week"><span class="ico" aria-hidden="true">▦</span>Woche</button>
-    <button data-view="dash"><span class="ico" aria-hidden="true">▤</span>Dashboard</button>
-    <button data-view="settings"><span class="ico" aria-hidden="true">⚙︎</span>Einstellungen</button>
-  </nav>
-
-  <dialog id="export-dialog" aria-labelledby="export-title">
+  <dialog id="export-dialog" class="panel" aria-labelledby="export-title">
     <form method="dialog" id="export-form">
-      <h2 id="export-title">Excel-Export</h2>
+      <h2 id="export-title" class="panel-title">Excel-Export</h2>
       <div class="seg" role="group" aria-label="Art des Zeitraums">
         <button type="button" data-export-mode="month" aria-pressed="true">Monat</button>
         <button type="button" data-export-mode="weeks" aria-pressed="false">Kalenderwochen</button>
@@ -172,30 +205,30 @@
       <label class="stack">Name Mitarbeitende Person <input class="input" type="text" name="employee" autocomplete="name" maxlength="80" required></label>
       <p id="export-info" class="muted small" aria-live="polite"></p>
       <div class="row end">
-        <button type="submit" class="primary">Exportieren</button>
-        <button type="button" id="export-cancel" class="secondary">Abbrechen</button>
+        <button type="submit" class="btn primary">Exportieren</button>
+        <button type="button" id="export-cancel" class="btn secondary">Abbrechen</button>
       </div>
     </form>
   </dialog>
 
-  <dialog id="block-dialog" aria-labelledby="block-title">
+  <dialog id="block-dialog" class="panel" aria-labelledby="block-title">
     <form method="dialog" id="block-form">
-      <h2 id="block-title"></h2>
+      <h2 id="block-title" class="panel-title"></h2>
       <p id="block-hint" class="muted small"></p>
       <div class="fields two">
         <label class="stack">Von <input class="input" type="time" name="from" required></label>
         <label class="stack">Bis <input class="input" type="time" name="to"></label>
       </div>
       <div class="row end">
-        <button type="submit" class="primary">Speichern</button>
-        <button type="button" id="block-cancel" class="secondary">Abbrechen</button>
+        <button type="submit" class="btn primary">Speichern</button>
+        <button type="button" id="block-cancel" class="btn secondary">Abbrechen</button>
         <span class="spacer"></span>
-        <button type="button" id="block-delete" class="danger">Löschen</button>
+        <button type="button" id="block-delete" class="btn danger">Löschen</button>
       </div>
     </form>
   </dialog>
 
-  <div id="tooltip" class="tooltip" hidden></div>
+  <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
   <script src="js/app.bundle.js"></script>
 </body>
 </html>
