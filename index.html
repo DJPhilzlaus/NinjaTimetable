@@ -98,6 +98,17 @@
       </div>
 
       <div class="card">
+        <h2>Excel-Export</h2>
+        <p class="muted small">Arbeitszeiten für einen Monat oder für Kalenderwochen als Excel-Datei.</p>
+        <button id="export-open" class="primary wide">Excel-Export</button>
+      </div>
+    </section>
+
+    <!-- ============ Einstellungen ============ -->
+    <section id="view-settings" class="view" aria-labelledby="settings-title" hidden>
+      <header class="head"><div class="title"><h1 id="settings-title">Einstellungen</h1></div></header>
+
+      <div class="card">
         <h2>Profil</h2>
         <label class="stack">Name Mitarbeitende Person <input id="user-name" class="input" type="text" autocomplete="name" placeholder="Dein Name" enterkeyhint="done" maxlength="80"></label>
       </div>
@@ -123,11 +134,10 @@
       </div>
 
       <div class="card">
-        <h2>Daten</h2>
-        <p class="muted small">Alles wird nur auf diesem Gerät gespeichert. Mach regelmäßig ein Backup.</p>
-        <p id="standalone-hint" class="hint small" hidden>Tipp: Über <b>Teilen → Zum Home-Bildschirm</b> wird daraus eine App. Achtung: Safari und die Home-Bildschirm-App speichern getrennt – vorhandene Daten per Backup übertragen.</p>
+        <h2>Backup</h2>
+        <p class="muted small">Die Daten liegen auf diesem Gerät, mit Synchronisierung zusätzlich verschlüsselt auf GitHub. Ein Backup als Datei schadet trotzdem nicht.</p>
+        <p id="standalone-hint" class="hint small" hidden>Tipp: Über <b>Teilen → Zum Home-Bildschirm</b> wird daraus eine App. Achtung: Safari und die Home-Bildschirm-App speichern getrennt – vorhandene Daten per Backup oder Synchronisierung übertragen.</p>
         <div class="row">
-          <button id="export-open" class="primary">Excel-Export</button>
           <button id="backup-save" class="secondary">Backup speichern</button>
           <label class="secondary filebtn">Backup laden<input type="file" id="backup-load" accept="application/json,.json"></label>
         </div>
@@ -139,6 +149,7 @@
     <button data-view="day" aria-current="page"><span class="ico" aria-hidden="true">◷</span>Heute</button>
     <button data-view="week"><span class="ico" aria-hidden="true">▦</span>Woche</button>
     <button data-view="dash"><span class="ico" aria-hidden="true">▤</span>Dashboard</button>
+    <button data-view="settings"><span class="ico" aria-hidden="true">⚙︎</span>Einstellungen</button>
   </nav>
 
   <dialog id="export-dialog" aria-labelledby="export-title">

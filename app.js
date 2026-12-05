@@ -366,7 +366,6 @@ $$('[data-scope]').forEach(b => b.addEventListener('click', () => {
 
 function renderDash() {
   el.greeting.textContent = data.name ? `Hallo, ${data.name}` : '';
-  if (document.activeElement !== el.userName) el.userName.value = data.name;
 
   const weekKeysNow = weekKeys(monday(new Date()));
   const weekMins = weekKeysNow.map(dayMin);
@@ -477,6 +476,10 @@ document.addEventListener('pointercancel', hideTip);
 addEventListener('scroll', hideTip, { passive: true });
 
 /* ================= Profil & Backup ================= */
+
+function renderSettings() {
+  if (document.activeElement !== el.userName) el.userName.value = data.name;
+}
 
 let nameTimer;
 function saveName() {
@@ -954,7 +957,8 @@ function render() {
   hideTip();
   if (view === 'day') renderDay();
   else if (view === 'week') renderWeek();
-  else renderDash();
+  else if (view === 'dash') renderDash();
+  else renderSettings();
 }
 
 // Zurück aus dem Hintergrund: an einem neuen Tag oder nach längerer Pause wieder „Heute“ zeigen
