@@ -621,6 +621,7 @@ $('#standalone-hint').hidden = isStandalone;
 navigator.storage?.persist?.().catch(() => {});
 
 render();
+window.ninjaStarted = true;            // für js/boot.js: Start erfolgreich
 sync.init();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {

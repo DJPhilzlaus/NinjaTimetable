@@ -46,7 +46,7 @@ test('jede CSS-Klasse wird verwendet', () => {
 test('Service Worker cached nur vorhandene Dateien und alle Module', () => {
   const assets = JSON.parse(sw.match(/const ASSETS = (\[[^\]]+\])/)[1].replace(/'/g, '"'));
   for (const a of assets.filter(a => a !== './')) assert.ok(existsSync(new URL(`../${a}`, import.meta.url)), a);
-  for (const m of ['js/app.js', 'js/dates.js', 'js/model.js', 'js/xlsx.js', 'js/crypto.js', 'js/sync.js']) assert.ok(assets.includes(m), m);
+  for (const m of ['js/boot.js', 'js/app.js', 'js/dates.js', 'js/model.js', 'js/xlsx.js', 'js/crypto.js', 'js/sync.js']) assert.ok(assets.includes(m), m);
 });
 
 test('privat: nicht indexierbar, kein Referrer', () => {
